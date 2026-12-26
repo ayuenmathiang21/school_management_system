@@ -17,7 +17,7 @@ from django.contrib.auth.hashers import check_password
 from django.core.cache import cache
 from django.core.files.base import ContentFile
 from django.db import connection, transaction
-from django.db.models import Count, Q
+from django.db.models import Count, Q, Sum
 from django.http import HttpResponse
 from django.utils import timezone
 
@@ -50,6 +50,14 @@ from .models import (
     SystemAnnouncement,
     UserPreference as UserPreferenceModel,
 )
+
+
+# School Management Models
+from students.models import Student
+from teachers.models import Teacher
+from academics.models import SchoolClass
+from examination.models import Exam
+from fees.models import Payment
 
 
 # ==========================================================
@@ -507,10 +515,13 @@ class DashboardAPIView(APIView):
         return Response(
             {
                 "message": "School Management System Dashboard",
+
                 "user": UserSerializer(
                     request.user
                 ).data,
+
                 "summary": {
+                    # Existing system statistics
                     "users": User.objects.count(),
                     "active_users": User.objects.filter(
                         is_active=True
@@ -521,9 +532,77 @@ class DashboardAPIView(APIView):
                         recipient=request.user,
                         is_read=False,
                     ).count(),
+
+                    # School statistics
+                    "students": Student.objects.count(),
+                    "teachers": Teacher.objects.count(),
+                    "classes": SchoolClass.objects.count(),
+                    "examinations": Exam.objects.count(),
+
+
+                    # Fee collection
+                    "fee_collection": Payment.objects.filter(
+                         status="COMPLETED"
+                    ).aggregate(
+                        total=Sum("amount")
+                        )["total"] or 0,
+
+                    
                 },
             }
         )
+
+
+class DashboardOverviewAPIView(APIView):
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+
+        from attendance.models import AttendanceRecord
+        from fees.models import Invoice
+
+        return Response({
+
+            # Student statistics
+            "students": Student.objects.count(),
+
+            "active_students": Student.objects.filter(
+                current_status="Active"
+            ).count(),
+
+            # Staff and academic statistics
+            "teachers": Teacher.objects.count(),
+
+            "classes": SchoolClass.objects.count(),
+
+            "attendance_records": AttendanceRecord.objects.count(),
+
+            "exams": Exam.objects.count(),
+
+            # Fee statistics
+            "invoices": Invoice.objects.exclude(
+                status="CANCELLED"
+            ).count(),
+
+            "payments": Payment.objects.filter(
+                status="COMPLETED"
+            ).count(),
+
+            "outstanding_balance": Invoice.objects.exclude(
+                status="CANCELLED"
+            ).aggregate(
+                total=Sum("balance")
+            )["total"] or 0,
+
+            # Notifications
+            "unread_notifications": Notification.objects.filter(
+                recipient=request.user,
+                is_read=False
+            ).count(),
+
+        })
+
 
 
 class DashboardSummaryAPIView(APIView):

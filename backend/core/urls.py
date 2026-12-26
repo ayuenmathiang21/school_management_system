@@ -17,6 +17,7 @@ from .views import (
     DashboardSummaryAPIView,
     RecentActivityAPIView,
     SystemHealthAPIView,
+    DashboardOverviewAPIView,
 
     # =====================================================
     # System Administration
@@ -191,6 +192,12 @@ urlpatterns = [
         "dashboard/",
         DashboardAPIView.as_view(),
         name="dashboard",
+    ),
+
+    path(
+    "dashboard/overview/",
+    DashboardOverviewAPIView.as_view(),
+    name="dashboard-overview",
     ),
 
     path(

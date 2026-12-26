@@ -1,0 +1,41 @@
+import type { AcademicCrudConfig } from "./AcademicCrudPage";
+export const academicConfigs: Record<string, AcademicCrudConfig> = {
+ departments:{title:"Departments",description:"Manage academic departments.",endpoint:"departments/",searchPlaceholder:"Search department name or code...",fields:[{key:"department_name",label:"Department name",required:true},{key:"department_code",label:"Department code",required:true},{key:"description",label:"Description",type:"textarea"}]},
+ academicYears:{title:"Academic Years",description:"Manage academic years and select the current year.",endpoint:"academic-years/",action:"current-year",fields:[{key:"year_name",label:"Year name",required:true},{key:"start_date",label:"Start date",type:"date",required:true},{key:"end_date",label:"End date",type:"date",required:true},{key:"is_current",label:"Current year",type:"boolean"}]},
+ terms: {
+  title: "Terms",
+  description: "Manage academic terms.",
+  endpoint: "terms/",
+  filterKey: "academic_year",
+  filterLabel: "Academic year ID",
+  fields: [
+    {
+      key: "academic_year",
+      label: "Academic year",
+      type: "select",
+      optionsEndpoint: "academic-years/",
+      optionLabel: "year_name",
+      required: true,
+    },
+    {
+      key: "name",
+      label: "Term",
+      type: "select",
+      options: ["Term One", "Term Two", "Term Three"],
+      required: true,
+    },
+    { key: "start_date", label: "Start date", type: "date", required: true },
+    { key: "end_date", label: "End date", type: "date", required: true },
+  ],
+},
+ classrooms:{title:"Classrooms",description:"Manage classrooms and learning spaces.",endpoint:"classrooms/",searchPlaceholder:"Search room number or building...",filterKey:"building",filterLabel:"Building",fields:[{key:"room_number",label:"Room number",required:true},{key:"building",label:"Building"},{key:"capacity",label:"Capacity",type:"number",required:true},{key:"description",label:"Description",type:"textarea"}]},
+ classes:{title:"Classes",description:"Manage school classes.",endpoint:"classes/",searchPlaceholder:"Search class name or code...",filterKey:"department",filterLabel:"Department ID",fields:[{key:"class_name",label:"Class name",required:true},{key:"class_code",label:"Class code",required:true},{key:"department",label:"Department ID",required:true},{key:"description",label:"Description",type:"textarea"}]},
+ sections:{title:"Sections",description:"Manage class sections/streams.",endpoint:"sections/",searchPlaceholder:"Search section or class...",filterKey:"class",filterLabel:"Class ID",detailAction:"section-students",fields:[{key:"school_class",label:"Class ID",required:true},{key:"section_name",label:"Section name",required:true},{key:"classroom",label:"Classroom ID"},{key:"capacity",label:"Capacity",type:"number",required:true}]},
+ subjectCategories:{title:"Subject Categories",description:"Manage subject categories.",endpoint:"subject-categories/",fields:[{key:"category_name",label:"Category name",required:true},{key:"description",label:"Description",type:"textarea"}]},
+ subjects:{title:"Subjects",description:"Manage subjects and their categories.",endpoint:"subjects/",searchPlaceholder:"Search subject name or code...",filterKey:"department",filterLabel:"Department ID",detailAction:"subject-teachers",fields:[{key:"subject_name",label:"Subject name",required:true},{key:"subject_code",label:"Subject code",required:true},{key:"department",label:"Department ID",required:true},{key:"category",label:"Category ID"},{key:"description",label:"Description",type:"textarea"}]},
+ teacherSubjectAssignments:{title:"Teacher Subject Assignments",description:"Assign teachers to subjects, classes and sections.",endpoint:"teacher-subject-assignments/",fields:[{key:"teacher",label:"Teacher ID",required:true},{key:"subject",label:"Subject ID",required:true},{key:"school_class",label:"Class ID",required:true},{key:"section",label:"Section ID",required:true},{key:"academic_year",label:"Academic year ID",required:true},{key:"term",label:"Term ID",required:true},{key:"assigned_date",label:"Assigned date",type:"date",required:true}]},
+ classTeacherAssignments:{title:"Class Teacher Assignments",description:"Assign class teachers to classes and sections.",endpoint:"class-teacher-assignments/",fields:[{key:"teacher",label:"Teacher ID",required:true},{key:"school_class",label:"Class ID",required:true},{key:"section",label:"Section ID",required:true},{key:"academic_year",label:"Academic year ID",required:true},{key:"term",label:"Term ID",required:true},{key:"assigned_date",label:"Assigned date",type:"date",required:true}]},
+ studentEnrollments:{title:"Student Enrollments",description:"Manage student enrollment records.",endpoint:"student-enrollments/",filterKey:"student",filterLabel:"Student ID",fields:[{key:"student",label:"Student ID",required:true},{key:"school_class",label:"Class ID",required:true},{key:"section",label:"Section ID",required:true},{key:"academic_year",label:"Academic year ID",required:true},{key:"enrollment_date",label:"Enrollment date",type:"date",required:true},{key:"status",label:"Status",type:"select",options:["Enrolled","Promoted","Transferred","Withdrawn","Graduated"]}]},
+ studentPromotions:{title:"Student Promotions",description:"Manage promotion records and apply approved promotions.",endpoint:"student-promotions/",filterKey:"student",filterLabel:"Student ID",action:"apply-promotion",fields:[{key:"student",label:"Student ID",required:true},{key:"from_class",label:"From class ID",required:true},{key:"to_class",label:"To class ID",required:true},{key:"academic_year",label:"Academic year ID",required:true},{key:"promoted_date",label:"Promotion date",type:"date",required:true},{key:"remarks",label:"Remarks",type:"textarea"}]},
+ timetables:{title:"Timetables",description:"Manage timetable entries and scheduling.",endpoint:"timetables/",filterKey:"weekday",filterLabel:"Weekday",fields:[{key:"school_class",label:"Class ID",required:true},{key:"section",label:"Section ID",required:true},{key:"subject",label:"Subject ID",required:true},{key:"teacher",label:"Teacher ID",required:true},{key:"classroom",label:"Classroom ID"},{key:"academic_year",label:"Academic year ID",required:true},{key:"term",label:"Term ID",required:true},{key:"weekday",label:"Weekday",type:"select",options:["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"],required:true},{key:"start_time",label:"Start time",type:"time",required:true},{key:"end_time",label:"End time",type:"time",required:true}]},
+};

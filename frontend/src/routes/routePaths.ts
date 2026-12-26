@@ -1,0 +1,20 @@
+/** Canonical top-level application paths. */
+export const ROUTES = {
+  login: "/login",
+  forgotPassword: "/forgot-password",
+  resetPassword: "/reset-password",
+  verifyEmail: "/verify-email",
+  forbidden: "/forbidden",
+  dashboard: "/dashboard",
+  students: "/students",
+  parents: "/parents",
+  teachers: "/teachers",
+  academics: "/academics",
+  attendance: "/attendance",
+  examinations: "/examinations",
+  fees: "/fees",
+  reports: "/reports",
+  notifications: "/notifications",
+  users: "/users",
+  settings: "/settings",
+} as const;

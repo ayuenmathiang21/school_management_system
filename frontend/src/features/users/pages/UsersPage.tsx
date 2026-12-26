@@ -1,0 +1,4 @@
+import { NavLink } from "react-router-dom";
+import CoreResourceManager,{type CoreResource} from "./CoreResourceManager";
+const resources:Array<{key:CoreResource;label:string}>= [{key:"users",label:"Users"},{key:"roles",label:"Roles"},{key:"permissions",label:"Permissions"},{key:"user-roles",label:"User Roles"},{key:"role-permissions",label:"Role Permissions"},{key:"user-sessions",label:"Sessions"},{key:"login-attempts",label:"Login Attempts"},{key:"audit-logs",label:"Audit Logs"}];
+export default function UsersPage({resource="users"}:{resource?:CoreResource}){return <section><nav className="tabs" aria-label="User administration">{resources.map(x=><NavLink key={x.key} end={x.key==="users"} className={({isActive})=>isActive?"tab active":"tab"} to={x.key==="users"?"/users":`/users/${x.key}`}>{x.label}</NavLink>)}</nav><CoreResourceManager resource={resource}/></section>}
