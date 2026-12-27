@@ -45,15 +45,7 @@ type Activity = {
   created_at: string;
 };
 
-type Health = {
-  status: "healthy" | "degraded" | string;
-  database: string;
-  cache: string;
-  debug: boolean;
-  python_version: string;
-  django_version: string;
-  server_time: string;
-};
+
 
 // ============================================================
 // Formatters
@@ -129,8 +121,7 @@ export default function Dashboard() {
   const [activities, setActivities] =
     useState<Activity[]>([]);
 
-  const [health, setHealth] =
-    useState<Health | null>(null);
+  
 
   const [loading, setLoading] =
     useState(true);
@@ -215,9 +206,7 @@ export default function Dashboard() {
     // --------------------------------------------------------
 
     if (healthResult.status === "fulfilled") {
-      setHealth(
-        healthResult.value as Health,
-      );
+      
     } else {
       failures.push(
         normalizeApiError(

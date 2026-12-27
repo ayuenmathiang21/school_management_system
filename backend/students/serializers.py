@@ -104,8 +104,10 @@ class StudentListSerializer(serializers.ModelSerializer):
             "last_name",
             "gender",
             "phone_number",
+             "email",
             "current_status",
             "admission_date",
+             "photo",
         ]
 
 

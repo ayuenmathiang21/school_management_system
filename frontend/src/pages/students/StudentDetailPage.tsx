@@ -380,15 +380,22 @@ export default function StudentDetailPage() {
 
         <div className="detail-heading">
 
-          <div className="detail-avatar">
-            {student.first_name
-              ?.charAt(0)
-              .toUpperCase()}
-
-            {student.last_name
-              ?.charAt(0)
-              .toUpperCase()}
-          </div>
+          {student.photo ? (
+              <img
+                className="detail-avatar"
+                src={student.photo}
+                alt={fullName(student)}
+                style={{
+                  objectFit: "cover",
+                  display: "block",
+                }}
+              />
+            ) : (
+              <div className="detail-avatar">
+                {student.first_name?.charAt(0).toUpperCase()}
+                {student.last_name?.charAt(0).toUpperCase()}
+              </div>
+            )}
 
           <div>
 

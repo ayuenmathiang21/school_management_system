@@ -421,17 +421,22 @@ export default function StudentsPage() {
 
                       <div className="student-name">
 
-                        <div className="student-avatar">
-
-                          {student.first_name
-                            ?.charAt(0)
-                            .toUpperCase()}
-
-                          {student.last_name
-                            ?.charAt(0)
-                            .toUpperCase()}
-
-                        </div>
+                        {student.photo ? (
+                          <img
+                            className="student-avatar"
+                            src={student.photo}
+                            alt={`${student.first_name} ${student.last_name}`}
+                            style={{
+                              objectFit: "cover",
+                              display: "block",
+                            }}
+                          />
+                        ) : (
+                          <div className="student-avatar">
+                            {student.first_name?.charAt(0).toUpperCase()}
+                            {student.last_name?.charAt(0).toUpperCase()}
+                          </div>
+                        )}
 
                         <div>
 
