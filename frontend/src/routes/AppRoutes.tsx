@@ -15,7 +15,7 @@ const StudentEditPage = lazy(() => import("../pages/students/StudentEditPage"));
 import DashboardLayout from "../layouts/DashboardLayout";
 import AuthLayout from "../layouts/AuthLayout";
 import { PERMISSIONS } from "../constants/permissions";
-const ParentsPage = lazy(() => import("../features/parents/pages/ParentsPage"));
+const ParentsPage = lazy(  () => import("../features/parents/pages/ParentsPage"));
 const ParentDetailPage = lazy(() => import("../features/parents/pages/ParentDetailPage"));
 const ParentFormPage = lazy(() => import("../features/parents/pages/ParentFormPage"));
 const TeachersPage = lazy(() => import("../features/teachers/pages/TeachersPage"));

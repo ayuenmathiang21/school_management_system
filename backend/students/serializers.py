@@ -25,9 +25,16 @@ class ParentSerializer(serializers.ModelSerializer):
 # ---------------------------------------------------
 class StudentParentSerializer(serializers.ModelSerializer):
     parent = ParentSerializer(read_only=True)
+
     parent_id = serializers.PrimaryKeyRelatedField(
         queryset=Parent.objects.all(),
         source="parent",
+        write_only=True
+    )
+
+    student_id = serializers.PrimaryKeyRelatedField(
+        queryset=Student.objects.all(),
+        source="student",
         write_only=True
     )
 
@@ -36,6 +43,7 @@ class StudentParentSerializer(serializers.ModelSerializer):
         fields = [
             "id",
             "student",
+            "student_id",
             "parent",
             "parent_id",
             "relationship",

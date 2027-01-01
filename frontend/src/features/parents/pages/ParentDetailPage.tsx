@@ -1,45 +1,102 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useState,
 } from "react";
-import { Link } from "react-router-dom";
-import { parentApi } from "../../../api/services/parentApi";
+import {
+  Link,
+  useNavigate,
+  useParams,
+} from "react-router-dom";
+import {
+  parentApi,
+  studentParentApi,
+} from "../../../api/services/parentApi";
+import { studentApi } from "../../../api/studentApi";
 import { normalizeApiError } from "../../../api/error";
 import PermissionGate from "../../../components/auth/PermissionGate";
-import LoadingState from "../../../components/common/LoadingState";
-import ErrorState from "../../../components/common/ErrorState";
-import EmptyState from "../../../components/common/EmptyState";
 import { PERMISSIONS } from "../../../constants/permissions";
-import type { Parent } from "../../../types/parent";
+import LoadingState from "../../../components/common/LoadingState";
+import type {
+  Parent,
+  ParentStudent,
+  StudentParentRelationship,
+} from "../../../types/parent";
 
-export default function ParentsPage() {
-  const [parents, setParents] = useState<Parent[]>([]);
-  const [page, setPage] = useState(1);
-  const [count, setCount] = useState(0);
-  const [search, setSearch] = useState("");
+export default function ParentDetailPage() {
+  const { parentId } = useParams();
+  const navigate = useNavigate();
+
+  const [parent, setParent] = useState<Parent | null>(null);
+  const [relations, setRelations] = useState<
+    StudentParentRelationship[]
+  >([]);
+  const [students, setStudents] = useState<ParentStudent[]>([]);
+  const [allStudents, setAllStudents] = useState<ParentStudent[]>([]);
+  const [selectedStudent, setSelectedStudent] = useState("");
+  const [newRelationship, setNewRelationship] =
+    useState<Parent["relationship"]>("Guardian");
+  const [newPrimary, setNewPrimary] = useState(false);
+  const [newLivesWith, setNewLivesWith] = useState(true);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
+    if (!parentId) {
+      return;
+    }
+
     setLoading(true);
     setError("");
 
     try {
-      const response = await parentApi.list({
-        page,
-        page_size: 20,
-        ...(search ? { search } : {}),
-      });
+      const [p, rels, studentList] = await Promise.all([
+        parentApi.retrieve(parentId),
+        studentParentApi.list({ page_size: 100 }),
+        studentApi.list({ page_size: 100 }),
+      ]);
 
-      setParents(response.results);
-      setCount(response.count);
+      const mine = rels.results.filter(
+        (r) => r.parent.parent_id === parentId,
+      );
+
+      const ids = new Set(
+        mine.map((r) => String(r.student)),
+      );
+
+      setParent(p);
+      setRelations(mine);
+      setAllStudents(studentList.results);
+
+      setStudents(
+        studentList.results
+          .filter((student) =>
+            ids.has(String(student.student_id)),
+          )
+          .map((student) => {
+            const relation = mine.find(
+              (r) =>
+                String(r.student) ===
+                String(student.student_id),
+            );
+
+            return {
+              ...student,
+              relationship: relation?.relationship,
+              is_primary: relation?.is_primary,
+              lives_with_student:
+                relation?.lives_with_student,
+            };
+          }),
+      );
     } catch (err) {
       setError(normalizeApiError(err).message);
     } finally {
       setLoading(false);
     }
-  }, [page, search]);
+  }, [parentId]);
 
   useEffect(() => {
     // Backend data loading intentionally updates component state.
@@ -47,171 +104,366 @@ export default function ParentsPage() {
     void load();
   }, [load]);
 
-  const totalPages = Math.max(
-    1,
-    Math.ceil(count / 20),
+  const relationMap = useMemo(
+    () =>
+      new Map(
+        relations.map((relation) => [
+          String(relation.student),
+          relation,
+        ]),
+      ),
+    [relations],
   );
+
+  async function linkStudent() {
+    if (!parentId || !selectedStudent) {
+      return;
+    }
+
+    setBusy(true);
+    setError("");
+
+    try {
+      await studentParentApi.create({
+        student_id: selectedStudent,
+        parent_id: parentId,
+        relationship: newRelationship,
+        is_primary: newPrimary,
+        lives_with_student: newLivesWith,
+      });
+
+      setSelectedStudent("");
+      setNewPrimary(false);
+      setNewLivesWith(true);
+
+      await load();
+    } catch (err) {
+      setError(normalizeApiError(err).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function removeParent() {
+    if (
+      !parentId ||
+      !window.confirm(
+        "Delete this parent record? This will also remove its student relationships.",
+      )
+    ) {
+      return;
+    }
+
+    setBusy(true);
+
+    try {
+      await parentApi.remove(parentId);
+      navigate("/parents");
+    } catch (err) {
+      setError(normalizeApiError(err).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function removeRelationship(id: number) {
+    if (
+      !window.confirm(
+        "Remove this student-parent relationship?",
+      )
+    ) {
+      return;
+    }
+
+    setBusy(true);
+
+    try {
+      await studentParentApi.remove(id);
+      await load();
+    } catch (err) {
+      setError(normalizeApiError(err).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (loading) {
+    return <LoadingState />;
+  }
+
+  if (!parent) {
+    return (
+      <div className="alert alert-error">
+        {error || "Parent not found."}
+      </div>
+    );
+  }
 
   return (
     <section>
       <div className="page-header">
         <div>
-          <h1>Parents & Guardians</h1>
+          <h1>
+            {parent.first_name} {parent.last_name}
+          </h1>
           <p>
-            Manage parent records and student
-            relationships.
+            {parent.relationship} · {parent.phone_number}
           </p>
         </div>
 
-        <PermissionGate
-          permissions={[PERMISSIONS.STUDENTS]}
-        >
+        <div className="detail-actions">
           <Link
-            className="btn btn-primary"
-            to="/parents/new"
+            className="btn btn-secondary"
+            to="/parents"
           >
-            Add Parent
+            Back
           </Link>
-        </PermissionGate>
+
+          <PermissionGate
+            permissions={[PERMISSIONS.STUDENTS]}
+          >
+            <Link
+              className="btn btn-edit"
+              to={`/parents/${parent.parent_id}/edit`}
+            >
+              Edit
+            </Link>
+
+            <button
+              className="btn danger-action"
+              disabled={busy}
+              onClick={() => void removeParent()}
+            >
+              Delete
+            </button>
+          </PermissionGate>
+        </div>
       </div>
 
-      <div className="table-card parent-toolbar">
-        <label htmlFor="parent-search">
-          Search
-        </label>
-
-        <input
-          id="parent-search"
-          value={search}
-          onChange={(e) => {
-            setPage(1);
-            setSearch(e.target.value);
-          }}
-          placeholder="Search parents..."
-        />
-      </div>
-
-      {loading && <LoadingState />}
-
-      {!loading && error && (
-        <ErrorState message={error} />
+      {error && (
+        <div className="alert alert-error">
+          {error}
+        </div>
       )}
 
-      {!loading &&
-        !error &&
-        !parents.length && (
-          <EmptyState message="No parents or guardians found." />
-        )}
+      <div className="detail-grid">
+        <section className="student-detail-card">
+          <h2>Parent information</h2>
 
-      {!loading &&
-        !error &&
-        parents.length > 0 && (
-          <>
-            <div className="table-card responsive-table">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Name</th>
-                    <th>Relationship</th>
-                    <th>Phone</th>
-                    <th>Email</th>
-                    <th>Occupation</th>
-                    <th>Emergency</th>
-                    <th>Actions</th>
-                  </tr>
-                </thead>
+          <Info label="Gender" value={parent.gender} />
+          <Info
+            label="Relationship"
+            value={parent.relationship}
+          />
+          <Info
+            label="Phone"
+            value={parent.phone_number}
+          />
+          <Info
+            label="Alternative phone"
+            value={parent.alternative_phone}
+          />
+          <Info label="Email" value={parent.email} />
+          <Info
+            label="Occupation"
+            value={parent.occupation}
+          />
+          <Info
+            label="Employer"
+            value={parent.employer}
+          />
+          <Info
+            label="National ID"
+            value={parent.national_id}
+          />
+          <Info
+            label="Emergency contact"
+            value={
+              parent.emergency_contact
+                ? "Yes"
+                : "No"
+            }
+          />
+          <Info
+            label="Address"
+            value={parent.address}
+          />
+        </section>
 
-                <tbody>
-                  {parents.map((parent) => (
-                    <tr key={parent.parent_id}>
-                      <td>
-                        <strong>
-                          {parent.first_name}{" "}
-                          {parent.last_name}
-                        </strong>
-                      </td>
+        <section className="student-detail-card">
+          <h2>Linked students</h2>
 
-                      <td>
-                        {parent.relationship}
-                      </td>
-
-                      <td>
-                        {parent.phone_number || "—"}
-                      </td>
-
-                      <td>
-                        {parent.email || "—"}
-                      </td>
-
-                      <td>
-                        {parent.occupation || "—"}
-                      </td>
-
-                      <td>
-                        {parent.emergency_contact
-                          ? "Yes"
-                          : "No"}
-                      </td>
-
-                      <td>
-                        <Link
-                          className="table-action"
-                          to={`/parents/${parent.parent_id}`}
-                        >
-                          View
-                        </Link>{" "}
-
-                        <PermissionGate
-                          permissions={[
-                            PERMISSIONS.STUDENTS,
-                          ]}
-                        >
-                          <Link
-                            className="table-action"
-                            to={`/parents/${parent.parent_id}/edit`}
-                          >
-                            Edit
-                          </Link>
-                        </PermissionGate>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            <div className="pagination-bar">
-              <span>
-                {count} parent
-                {count === 1 ? "" : "s"}
-              </span>
-
-              <div>
-                <button
-                  disabled={page <= 1}
-                  onClick={() =>
-                    setPage((current) => current - 1)
+          <PermissionGate
+            permissions={[PERMISSIONS.STUDENTS]}
+          >
+            <div className="link-student-form">
+              <label>
+                Student
+                <select
+                  value={selectedStudent}
+                  onChange={(e) =>
+                    setSelectedStudent(e.target.value)
                   }
                 >
-                  Previous
-                </button>
+                  <option value="">
+                    Select a student
+                  </option>
 
-                <span>
-                  Page {page} of {totalPages}
-                </span>
+                  {allStudents
+                    .filter(
+                      (student) =>
+                        !relationMap.has(
+                          String(student.student_id),
+                        ),
+                    )
+                    .map((student) => (
+                      <option
+                        key={student.student_id}
+                        value={student.student_id}
+                      >
+                        {student.admission_number} —{" "}
+                        {student.first_name}{" "}
+                        {student.last_name}
+                      </option>
+                    ))}
+                </select>
+              </label>
 
-                <button
-                  disabled={page >= totalPages}
-                  onClick={() =>
-                    setPage((current) => current + 1)
+              <label>
+                Relationship
+                <select
+                  value={newRelationship}
+                  onChange={(e) =>
+                    setNewRelationship(
+                      e.target.value as Parent["relationship"],
+                    )
                   }
                 >
-                  Next
-                </button>
-              </div>
+                  <option>Father</option>
+                  <option>Mother</option>
+                  <option>Guardian</option>
+                </select>
+              </label>
+
+              <label className="checkbox-label">
+                <input
+                  type="checkbox"
+                  checked={newPrimary}
+                  onChange={(e) =>
+                    setNewPrimary(e.target.checked)
+                  }
+                />
+                Primary
+              </label>
+
+              <label className="checkbox-label">
+                <input
+                  type="checkbox"
+                  checked={newLivesWith}
+                  onChange={(e) =>
+                    setNewLivesWith(e.target.checked)
+                  }
+                />
+                Lives with student
+              </label>
+
+              <button
+                className="btn btn-primary"
+                disabled={busy || !selectedStudent}
+                onClick={() => void linkStudent()}
+              >
+                Link student
+              </button>
             </div>
-          </>
-        )}
+          </PermissionGate>
+
+          {students.length ? (
+            <div className="related-grid">
+              {students.map((student) => {
+                const relation = relationMap.get(
+                  String(student.student_id),
+                );
+
+                return (
+                  <article
+                    className="related-card"
+                    key={student.student_id}
+                  >
+                    <h3>
+                      {student.first_name}{" "}
+                      {student.last_name}
+                    </h3>
+
+                    <p>
+                      {student.admission_number}
+                    </p>
+
+                    <p>
+                      {relation?.relationship ||
+                        student.relationship}
+
+                      {relation?.is_primary
+                        ? " · Primary"
+                        : ""}
+                    </p>
+
+                    <p>
+                      {relation?.lives_with_student
+                        ? "Lives with student"
+                        : "Does not live with student"}
+                    </p>
+
+                    <Link
+                      to={`/students/${student.student_id}`}
+                    >
+                      View student
+                    </Link>
+
+                    <PermissionGate
+                      permissions={[
+                        PERMISSIONS.STUDENTS,
+                      ]}
+                    >
+                      {relation && (
+                        <button
+                          className="table-action danger-text"
+                          disabled={busy}
+                          onClick={() =>
+                            void removeRelationship(
+                              relation.id,
+                            )
+                          }
+                        >
+                          Remove relationship
+                        </button>
+                      )}
+                    </PermissionGate>
+                  </article>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="empty-state">
+              No students are linked to this parent.
+            </div>
+          )}
+        </section>
+      </div>
     </section>
+  );
+}
+
+function Info({
+  label,
+  value,
+}: {
+  label: string;
+  value?: string | null;
+}) {
+  return (
+    <div className="info-row">
+      <span>{label}</span>
+      <strong>{value || "—"}</strong>
+    </div>
   );
 }
