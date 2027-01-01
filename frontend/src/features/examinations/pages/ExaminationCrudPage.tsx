@@ -1,3 +1,4 @@
+
 import { useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import { apiClient } from "../../../api/axios";
@@ -7,6 +8,15 @@ import { PERMISSIONS } from "../../../constants/permissions";
 import LoadingState from "../../../components/common/LoadingState";
 import EmptyState from "../../../components/common/EmptyState";
 import ErrorState from "../../../components/common/ErrorState";
+
+// ======================================================
+// TYPES
+// ======================================================
+
+type Option = {
+  value: string;
+  label: string;
+};
 
 type Field = {
   key: string;
@@ -21,10 +31,10 @@ type Field = {
     | "checkbox"
     | "select";
   required?: boolean;
-  options?: {
-    value: string;
-    label: string;
-  }[];
+  options?: Option[];
+  optionsEndpoint?: string;
+  optionValue?: string;
+  optionLabel?: string;
 };
 
 type Row = Record<string, unknown>;
@@ -41,37 +51,67 @@ type Config = {
 
 const PAGE_SIZE = 20;
 
+// ======================================================
+// HELPERS
+// ======================================================
+
 function idOf(row: Row): string {
+  const preferredKeys = [
+    "exam_type_id",
+    "exam_id",
+    "exam_schedule_id",
+    "grade_scale_id",
+    "student_mark_id",
+    "report_card_id",
+    "publication_id",
+  ];
+
+  for (const key of preferredKeys) {
+    if (row[key] !== undefined && row[key] !== null) {
+      return String(row[key]);
+    }
+  }
+
   const key = Object.keys(row).find(
     (item) => item.endsWith("_id") || item === "id",
   );
 
-  if (!key || row[key] === null || row[key] === undefined) {
-    return "";
-  }
-
-  return String(row[key]);
+  return key && row[key] !== null && row[key] !== undefined
+    ? String(row[key])
+    : "";
 }
 
 function labelOf(value: unknown): string {
-  if (
-    value === null ||
-    value === undefined ||
-    value === ""
-  ) {
+  if (value === null || value === undefined || value === "") {
     return "—";
   }
 
   if (typeof value === "object") {
-    return JSON.stringify(value);
+    const relation = value as Row;
+
+    return String(
+      relation.name ??
+        relation.title ??
+        relation.exam_name ??
+        relation.subject_name ??
+        relation.class_name ??
+        relation.section_name ??
+        relation.year_name ??
+        relation.grade ??
+        relation.room_number ??
+        relation.student_name ??
+        relation.teacher_name ??
+        "—",
+    );
   }
 
   return String(value);
 }
 
-function rowsOf(
-  data: unknown,
-): { rows: Row[]; count: number } {
+function rowsOf(data: unknown): {
+  rows: Row[];
+  count: number;
+} {
   if (Array.isArray(data)) {
     return {
       rows: data as Row[],
@@ -79,16 +119,93 @@ function rowsOf(
     };
   }
 
-  const d = data as {
-    results?: Row[];
+  if (!data || typeof data !== "object") {
+    return { rows: [], count: 0 };
+  }
+
+  const response = data as {
+    results?: unknown;
     count?: number;
   };
 
+  const rows = Array.isArray(response.results)
+    ? (response.results as Row[])
+    : [];
+
   return {
-    rows: d.results ?? [],
-    count: d.count ?? d.results?.length ?? 0,
+    rows,
+    count:
+      typeof response.count === "number"
+        ? response.count
+        : rows.length,
   };
 }
+
+function getFieldValue(row: Row, field: Field): string {
+  let value = row[field.key];
+
+  if (value && typeof value === "object") {
+    const relation = value as Row;
+
+    value =
+      (field.optionValue
+        ? relation[field.optionValue]
+        : undefined) ??
+      Object.entries(relation).find(
+        ([key]) => key.endsWith("_id"),
+      )?.[1] ??
+      relation.id ??
+      "";
+  }
+
+  return value === null || value === undefined
+    ? ""
+    : String(value);
+}
+
+function getOptionLabel(
+  row: Row,
+  field: Field,
+  value: string,
+): string {
+  const labelField = field.optionLabel;
+
+  let label = labelField ? row[labelField] : undefined;
+
+  if (label === null || label === undefined || label === "") {
+    label =
+      row.name ??
+      row.title ??
+      row.subject_name ??
+      row.class_name ??
+      row.section_name ??
+      row.teacher_name ??
+      row.full_name ??
+      row.student_name ??
+      row.year_name ??
+      row.category_name ??
+      row.exam_name ??
+      row.term_name ??
+      row.room_number ??
+      row.grade ??
+      value;
+  }
+
+  return String(label);
+}
+
+function getFieldKey(field: Field): string {
+  return [
+    field.key,
+    field.optionsEndpoint ?? "",
+    field.optionValue ?? "",
+    field.optionLabel ?? "",
+  ].join("|");
+}
+
+// ======================================================
+// MAIN COMPONENT
+// ======================================================
 
 export default function ExaminationCrudPage({
   config,
@@ -97,33 +214,153 @@ export default function ExaminationCrudPage({
 }) {
   const [rows, setRows] = useState<Row[]>([]);
   const [count, setCount] = useState(0);
+
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState("");
+
   const [filters, setFilters] = useState<
     Record<string, string>
   >({});
+
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [editing, setEditing] = useState<Row | null>(
-    null,
-  );
+
+  const [editing, setEditing] = useState<Row | null>(null);
+
   const [form, setForm] = useState<
     Record<string, unknown>
   >({});
+
   const [saving, setSaving] = useState(false);
   const [busy, setBusy] = useState("");
 
-  /*
-   * Data loading effect.
-   *
-   * We perform the asynchronous operation inside the
-   * effect and update state only after the request returns.
-   */
+  const [fieldOptions, setFieldOptions] = useState<
+    Record<string, Option[]>
+  >({});
+
+  const [optionsLoading, setOptionsLoading] = useState(false);
+
+  // ======================================================
+  // CONFIGURATION FIELDS
+  // ======================================================
+
+  const allFields = useMemo(
+    () => [
+      ...config.fields,
+      ...(config.filters ?? []),
+    ],
+    [config.fields, config.filters],
+  );
+
+  const dynamicFields = useMemo(
+    () =>
+      allFields.filter(
+        (field) => Boolean(field.optionsEndpoint),
+      ),
+    [allFields],
+  );
+
+  const dynamicFieldKey = useMemo(
+    () =>
+      dynamicFields
+        .map(getFieldKey)
+        .sort()
+        .join("||"),
+    [dynamicFields],
+  );
+
+  // ======================================================
+  // LOAD DYNAMIC DROPDOWN OPTIONS
+  // ======================================================
+
+  useEffect(() => {
+    let active = true;
+
+    const loadOptions = async () => {
+      setOptionsLoading(true);
+      setError("");
+
+      try {
+        const results = await Promise.all(
+          dynamicFields.map(async (field) => {
+            const response = await apiClient.get(
+              field.optionsEndpoint!,
+            );
+
+            const data = rowsOf(response.data);
+
+            const options = data.rows
+              .map((row) => {
+                const rawValue = field.optionValue
+                  ? row[field.optionValue]
+                  : row.id ??
+                    Object.entries(row).find(
+                      ([key]) => key.endsWith("_id"),
+                    )?.[1];
+
+                if (
+                  rawValue === undefined ||
+                  rawValue === null
+                ) {
+                  return null;
+                }
+
+                const value = String(rawValue);
+
+                return {
+                  value,
+                  label: getOptionLabel(row, field, value),
+                };
+              })
+              .filter(
+                (option): option is Option =>
+                  option !== null,
+              );
+
+            return [field.key, options] as const;
+          }),
+        );
+
+        if (active) {
+          setFieldOptions(Object.fromEntries(results));
+        }
+      } catch (err) {
+        if (active) {
+          setError(
+            `Could not load dropdown options: ${
+              normalizeApiError(err).message
+            }`,
+          );
+        }
+      } finally {
+        if (active) {
+          setOptionsLoading(false);
+        }
+      }
+    };
+
+    setFieldOptions({});
+
+    if (dynamicFields.length > 0) {
+      void loadOptions();
+    } else {
+      setOptionsLoading(false);
+    }
+
+    return () => {
+      active = false;
+    };
+  }, [dynamicFieldKey]);
+
+  // ======================================================
+  // LOAD EXAMINATION RECORDS
+  // ======================================================
+
   useEffect(() => {
     let cancelled = false;
 
-    const fetchExaminations = async () => {
+    const fetchRecords = async () => {
       setLoading(true);
       setError("");
 
@@ -133,8 +370,8 @@ export default function ExaminationCrudPage({
         ...filters,
       };
 
-      if (search) {
-        params.search = search;
+      if (search.trim()) {
+        params.search = search.trim();
       }
 
       try {
@@ -143,9 +380,7 @@ export default function ExaminationCrudPage({
           { params },
         );
 
-        if (cancelled) {
-          return;
-        }
+        if (cancelled) return;
 
         const data = rowsOf(response.data);
 
@@ -164,28 +399,26 @@ export default function ExaminationCrudPage({
       }
     };
 
-    void fetchExaminations();
+    void fetchRecords();
 
     return () => {
       cancelled = true;
     };
   }, [config.endpoint, page, search, filters]);
 
-  /*
-   * Manual reload for CRUD actions.
-   */
-  const reload = async () => {
-    setLoading(true);
-    setError("");
+  // ======================================================
+  // RELOAD RECORDS
+  // ======================================================
 
+  const reload = async () => {
     const params: Record<string, unknown> = {
       page,
       page_size: PAGE_SIZE,
       ...filters,
     };
 
-    if (search) {
-      params.search = search;
+    if (search.trim()) {
+      params.search = search.trim();
     }
 
     try {
@@ -200,10 +433,12 @@ export default function ExaminationCrudPage({
       setCount(data.count);
     } catch (err) {
       setError(normalizeApiError(err).message);
-    } finally {
-      setLoading(false);
     }
   };
+
+  // ======================================================
+  // TABLE COLUMNS
+  // ======================================================
 
   const columns = useMemo(() => {
     const preferred = config.fields.map(
@@ -215,22 +450,24 @@ export default function ExaminationCrudPage({
       : [];
 
     return [
-      ...preferred.filter((key) =>
-        keys.includes(key),
-      ),
-      ...keys.filter(
-        (key) => !preferred.includes(key),
-      ),
+      ...preferred.filter((key) => keys.includes(key)),
+      ...keys.filter((key) => !preferred.includes(key)),
     ].slice(0, 8);
   }, [rows, config.fields]);
+
+  // ======================================================
+  // OPEN CREATE / EDIT FORM
+  // ======================================================
 
   const open = (row?: Row) => {
     const base: Record<string, unknown> = {};
 
     config.fields.forEach((field) => {
-      base[field.key] =
-        row?.[field.key] ??
-        (field.type === "checkbox" ? false : "");
+      base[field.key] = row
+        ? getFieldValue(row, field)
+        : field.type === "checkbox"
+          ? false
+          : "";
     });
 
     setForm(base);
@@ -239,11 +476,16 @@ export default function ExaminationCrudPage({
     setNotice("");
   };
 
+  // ======================================================
+  // SAVE RECORD
+  // ======================================================
+
   const save = async (event: FormEvent) => {
     event.preventDefault();
 
     setSaving(true);
     setError("");
+    setNotice("");
 
     try {
       const id =
@@ -251,19 +493,34 @@ export default function ExaminationCrudPage({
           ? idOf(editing)
           : "";
 
+      const payload: Record<string, unknown> = {
+        ...form,
+      };
+
+      config.fields.forEach((field) => {
+        if (
+          field.optionsEndpoint &&
+          !field.required &&
+          payload[field.key] === ""
+        ) {
+          delete payload[field.key];
+        }
+      });
+
       if (id) {
         await apiClient.put(
           `${config.endpoint}${encodeURIComponent(id)}/`,
-          form,
+          payload,
         );
       } else {
         await apiClient.post(
           config.endpoint,
-          form,
+          payload,
         );
       }
 
       setEditing(null);
+      setForm({});
 
       setNotice(
         id
@@ -279,6 +536,10 @@ export default function ExaminationCrudPage({
     }
   };
 
+  // ======================================================
+  // DELETE RECORD
+  // ======================================================
+
   const remove = async (row: Row) => {
     const id = idOf(row);
 
@@ -293,6 +554,7 @@ export default function ExaminationCrudPage({
 
     setBusy(id);
     setError("");
+    setNotice("");
 
     try {
       await apiClient.delete(
@@ -309,18 +571,21 @@ export default function ExaminationCrudPage({
     }
   };
 
+  // ======================================================
+  // PUBLISH / UNPUBLISH RESULTS
+  // ======================================================
+
   const publish = async (
     row: Row,
     shouldPublish: boolean,
   ) => {
     const id = idOf(row);
 
-    if (!id) {
-      return;
-    }
+    if (!id) return;
 
     setBusy(id);
     setError("");
+    setNotice("");
 
     try {
       await apiClient.post(
@@ -343,13 +608,23 @@ export default function ExaminationCrudPage({
     }
   };
 
+  // ======================================================
+  // PAGINATION
+  // ======================================================
+
   const pages = Math.max(
     1,
     Math.ceil(count / PAGE_SIZE),
   );
 
+  // ======================================================
+  // RENDER
+  // ======================================================
+
   return (
     <section>
+      {/* PAGE HEADER */}
+
       <div className="page-header">
         <div>
           <h1>{config.title}</h1>
@@ -358,20 +633,20 @@ export default function ExaminationCrudPage({
 
         {!config.readOnly && (
           <PermissionGate
-            permissions={[
-              PERMISSIONS.EXAMINATIONS,
-            ]}
+            permissions={[PERMISSIONS.EXAMINATIONS]}
           >
             <button
               className="btn btn-primary"
+              type="button"
               onClick={() => open()}
             >
-              Add{" "}
-              {config.title.replace(/s$/i, "")}
+              Add {config.title.replace(/s$/i, "")}
             </button>
           </PermissionGate>
         )}
       </div>
+
+      {/* FILTERS */}
 
       <form
         className="filter-panel"
@@ -390,8 +665,9 @@ export default function ExaminationCrudPage({
           }}
         />
 
-        {config.filters?.map((field) =>
-          field.type === "select" ? (
+        {config.filters?.map((field) => (
+          field.type === "select" ||
+          field.optionsEndpoint ? (
             <select
               key={field.key}
               aria-label={field.label}
@@ -399,8 +675,7 @@ export default function ExaminationCrudPage({
               onChange={(event) => {
                 setFilters((current) => ({
                   ...current,
-                  [field.key]:
-                    event.target.value,
+                  [field.key]: event.target.value,
                 }));
                 setPage(1);
               }}
@@ -409,7 +684,11 @@ export default function ExaminationCrudPage({
                 All {field.label}
               </option>
 
-              {field.options?.map((option) => (
+              {(
+                field.optionsEndpoint
+                  ? fieldOptions[field.key] ?? []
+                  : field.options ?? []
+              ).map((option) => (
                 <option
                   key={option.value}
                   value={option.value}
@@ -425,16 +704,16 @@ export default function ExaminationCrudPage({
               aria-label={field.label}
               placeholder={field.label}
               value={filters[field.key] ?? ""}
-              onChange={(event) =>
+              onChange={(event) => {
                 setFilters((current) => ({
                   ...current,
-                  [field.key]:
-                    event.target.value,
-                }))
-              }
+                  [field.key]: event.target.value,
+                }));
+                setPage(1);
+              }}
             />
-          ),
-        )}
+          )
+        ))}
 
         <button
           type="button"
@@ -449,6 +728,8 @@ export default function ExaminationCrudPage({
         </button>
       </form>
 
+      {/* NOTIFICATIONS */}
+
       {notice && (
         <div className="success-message" role="status">
           {notice}
@@ -456,6 +737,8 @@ export default function ExaminationCrudPage({
       )}
 
       {error && <ErrorState message={error} />}
+
+      {/* RECORD TABLE */}
 
       {loading ? (
         <LoadingState />
@@ -465,118 +748,108 @@ export default function ExaminationCrudPage({
         />
       ) : (
         <div className="table-card">
-          <table>
-            <thead>
-              <tr>
-                {columns.map((column) => (
-                  <th key={column}>
-                    {column.replaceAll("_", " ")}
-                  </th>
-                ))}
+          <div className="table-responsive">
+            <table>
+              <thead>
+                <tr>
+                  {columns.map((column) => (
+                    <th key={column}>
+                      {column.replaceAll("_", " ")}
+                    </th>
+                  ))}
 
-                {!config.readOnly && (
-                  <th>Actions</th>
-                )}
+                  {!config.readOnly && <th>Actions</th>}
 
-                {config.action && (
-                  <th>Publication</th>
-                )}
-              </tr>
-            </thead>
+                  {config.action && <th>Publication</th>}
+                </tr>
+              </thead>
 
-            <tbody>
-              {rows.map((row, index) => {
-                const id =
-                  idOf(row) || String(index);
+              <tbody>
+                {rows.map((row, index) => {
+                  const id = idOf(row) || String(index);
 
-                return (
-                  <tr key={id}>
-                    {columns.map((column) => (
-                      <td key={column}>
-                        {labelOf(row[column])}
-                      </td>
-                    ))}
+                  return (
+                    <tr key={id}>
+                      {columns.map((column) => (
+                        <td key={column}>
+                          {labelOf(row[column])}
+                        </td>
+                      ))}
 
-                    {!config.readOnly && (
-                      <td>
-                        <PermissionGate
-                          permissions={[
-                            PERMISSIONS.EXAMINATIONS,
-                          ]}
-                        >
-                          <button
-                            className="table-action"
-                            onClick={() =>
-                              open(row)
-                            }
+                      {!config.readOnly && (
+                        <td>
+                          <PermissionGate
+                            permissions={[
+                              PERMISSIONS.EXAMINATIONS,
+                            ]}
                           >
-                            Edit
-                          </button>
-
-                          <button
-                            className="table-action danger-text"
-                            disabled={busy === id}
-                            onClick={() =>
-                              void remove(row)
-                            }
-                          >
-                            Delete
-                          </button>
-                        </PermissionGate>
-                      </td>
-                    )}
-
-                    {config.action && (
-                      <td>
-                        <PermissionGate
-                          permissions={[
-                            PERMISSIONS.EXAMINATIONS,
-                          ]}
-                        >
-                          {row.is_published ? (
                             <button
                               className="table-action"
-                              disabled={
-                                busy === id
-                              }
-                              onClick={() =>
-                                void publish(
-                                  row,
-                                  false,
-                                )
-                              }
+                              type="button"
+                              onClick={() => open(row)}
                             >
-                              Unpublish
+                              Edit
                             </button>
-                          ) : (
+
                             <button
-                              className="table-action"
-                              disabled={
-                                busy === id
-                              }
-                              onClick={() =>
-                                void publish(
-                                  row,
-                                  true,
-                                )
-                              }
+                              className="table-action danger-text"
+                              type="button"
+                              disabled={busy === id}
+                              onClick={() => void remove(row)}
                             >
-                              Publish
+                              Delete
                             </button>
-                          )}
-                        </PermissionGate>
-                      </td>
-                    )}
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                          </PermissionGate>
+                        </td>
+                      )}
+
+                      {config.action && (
+                        <td>
+                          <PermissionGate
+                            permissions={[
+                              PERMISSIONS.EXAMINATIONS,
+                            ]}
+                          >
+                            {row.is_published ? (
+                              <button
+                                className="table-action"
+                                type="button"
+                                disabled={busy === id}
+                                onClick={() =>
+                                  void publish(row, false)
+                                }
+                              >
+                                Unpublish
+                              </button>
+                            ) : (
+                              <button
+                                className="table-action"
+                                type="button"
+                                disabled={busy === id}
+                                onClick={() =>
+                                  void publish(row, true)
+                                }
+                              >
+                                Publish
+                              </button>
+                            )}
+                          </PermissionGate>
+                        </td>
+                      )}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 
+      {/* PAGINATION */}
+
       <div className="pagination">
         <button
+          type="button"
           disabled={page <= 1 || loading}
           onClick={() =>
             setPage((current) => current - 1)
@@ -590,9 +863,8 @@ export default function ExaminationCrudPage({
         </span>
 
         <button
-          disabled={
-            page >= pages || loading
-          }
+          type="button"
+          disabled={page >= pages || loading}
           onClick={() =>
             setPage((current) => current + 1)
           }
@@ -601,14 +873,14 @@ export default function ExaminationCrudPage({
         </button>
       </div>
 
+      {/* CREATE / EDIT MODAL */}
+
       {editing !== null && (
         <div
           className="modal-backdrop"
           role="presentation"
           onMouseDown={(event) => {
-            if (
-              event.currentTarget === event.target
-            ) {
+            if (event.currentTarget === event.target) {
               setEditing(null);
             }
           }}
@@ -629,149 +901,123 @@ export default function ExaminationCrudPage({
               <button
                 className="btn btn-secondary"
                 type="button"
-                onClick={() =>
-                  setEditing(null)
-                }
+                onClick={() => setEditing(null)}
               >
                 Close
               </button>
             </div>
 
+            {optionsLoading && (
+              <p>Loading dropdown options...</p>
+            )}
+
             <form onSubmit={save}>
               <div className="form-grid">
-                {config.fields.map((field) => (
-                  <div
-                    className="form-group"
-                    key={field.key}
-                  >
-                    <label
-                      htmlFor={`exam-${field.key}`}
+                {config.fields.map((field) => {
+                  const dynamicOptions =
+                    field.optionsEndpoint
+                      ? fieldOptions[field.key] ?? []
+                      : field.options ?? [];
+
+                  return (
+                    <div
+                      className="form-group"
+                      key={field.key}
                     >
-                      {field.label}
-                      {field.required
-                        ? " *"
-                        : ""}
-                    </label>
+                      <label htmlFor={`exam-${field.key}`}>
+                        {field.label}
+                        {field.required ? " *" : ""}
+                      </label>
 
-                    {field.type ===
-                    "textarea" ? (
-                      <textarea
-                        id={`exam-${field.key}`}
-                        required={field.required}
-                        value={String(
-                          form[field.key] ?? "",
-                        )}
-                        onChange={(event) =>
-                          setForm((current) => ({
-                            ...current,
-                            [field.key]:
-                              event.target.value,
-                          }))
-                        }
-                      />
-                    ) : field.type ===
-                      "select" ? (
-                      <select
-                        id={`exam-${field.key}`}
-                        required={field.required}
-                        value={String(
-                          form[field.key] ?? "",
-                        )}
-                        onChange={(event) =>
-                          setForm((current) => ({
-                            ...current,
-                            [field.key]:
-                              event.target.value,
-                          }))
-                        }
-                      >
-                        <option value="">
-                          Select...
-                        </option>
+                      {field.type === "textarea" ? (
+                        <textarea
+                          id={`exam-${field.key}`}
+                          required={field.required}
+                          value={String(form[field.key] ?? "")}
+                          onChange={(event) =>
+                            setForm((current) => ({
+                              ...current,
+                              [field.key]: event.target.value,
+                            }))
+                          }
+                        />
+                      ) : field.type === "select" ||
+                        field.optionsEndpoint ? (
+                        <select
+                          id={`exam-${field.key}`}
+                          required={field.required}
+                          value={String(form[field.key] ?? "")}
+                          onChange={(event) =>
+                            setForm((current) => ({
+                              ...current,
+                              [field.key]: event.target.value,
+                            }))
+                          }
+                        >
+                          <option value="">
+                            Select {field.label}
+                          </option>
 
-                        {field.options?.map(
-                          (option) => (
+                          {dynamicOptions.map((option) => (
                             <option
-                              key={
-                                option.value
-                              }
-                              value={
-                                option.value
-                              }
+                              key={option.value}
+                              value={option.value}
                             >
-                              {
-                                option.label
-                              }
+                              {option.label}
                             </option>
-                          ),
-                        )}
-                      </select>
-                    ) : field.type ===
-                      "checkbox" ? (
-                      <input
-                        id={`exam-${field.key}`}
-                        type="checkbox"
-                        checked={
-                          form[field.key] ===
-                          true
-                        }
-                        onChange={(event) =>
-                          setForm((current) => ({
-                            ...current,
-                            [field.key]:
-                              event.target
-                                .checked,
-                          }))
-                        }
-                      />
-                    ) : (
-                      <input
-                        id={`exam-${field.key}`}
-                        type={
-                          field.type ?? "text"
-                        }
-                        required={field.required}
-                        value={String(
-                          form[field.key] ?? "",
-                        )}
-                        onChange={(event) =>
-                          setForm((current) => ({
-                            ...current,
-                            [field.key]:
-                              field.type ===
-                              "number"
-                                ? Number(
-                                    event.target
-                                      .value,
-                                  )
-                                : event.target
-                                    .value,
-                          }))
-                        }
-                      />
-                    )}
-                  </div>
-                ))}
+                          ))}
+                        </select>
+                      ) : field.type === "checkbox" ? (
+                        <input
+                          id={`exam-${field.key}`}
+                          type="checkbox"
+                          checked={form[field.key] === true}
+                          onChange={(event) =>
+                            setForm((current) => ({
+                              ...current,
+                              [field.key]: event.target.checked,
+                            }))
+                          }
+                        />
+                      ) : (
+                        <input
+                          id={`exam-${field.key}`}
+                          type={field.type ?? "text"}
+                          required={field.required}
+                          value={String(form[field.key] ?? "")}
+                          onChange={(event) =>
+                            setForm((current) => ({
+                              ...current,
+                              [field.key]:
+                                field.type === "number"
+                                  ? event.target.value === ""
+                                    ? ""
+                                    : Number(event.target.value)
+                                  : event.target.value,
+                            }))
+                          }
+                        />
+                      )}
+                    </div>
+                  );
+                })}
               </div>
 
               <div className="form-actions">
                 <button
                   type="button"
                   className="btn btn-secondary"
-                  onClick={() =>
-                    setEditing(null)
-                  }
+                  onClick={() => setEditing(null)}
                 >
                   Cancel
                 </button>
 
                 <button
                   className="btn btn-primary"
-                  disabled={saving}
+                  type="submit"
+                  disabled={saving || optionsLoading}
                 >
-                  {saving
-                    ? "Saving..."
-                    : "Save"}
+                  {saving ? "Saving..." : "Save"}
                 </button>
               </div>
             </form>

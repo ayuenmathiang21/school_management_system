@@ -1,17 +1,28 @@
+
 import { useEffect, useState } from "react";
 
 import ExaminationCrudPage from "./ExaminationCrudPage";
-
 import { apiClient } from "../../../api/axios";
+
+// ============================================================
+// Types
+// ============================================================
 
 type O = {
   value: string;
   label: string;
 };
 
+type ApiRow = Record<string, unknown>;
+
+// ============================================================
+// Load Dropdown Options
+// ============================================================
+
 const opts = async (
   path: string,
-  label: (x: Record<string, unknown>) => string,
+  idField: string,
+  label: (x: ApiRow) => string,
 ): Promise<O[]> => {
   const response = await apiClient.get(path, {
     params: {
@@ -21,30 +32,23 @@ const opts = async (
 
   const data = response.data;
 
-  const rows: Record<string, unknown>[] =
-    Array.isArray(data)
-      ? data
-      : Array.isArray(data.results)
-        ? data.results
-        : [];
+  const rows: ApiRow[] = Array.isArray(data)
+    ? data
+    : Array.isArray(data.results)
+      ? data.results
+      : [];
 
   return rows
-    .map((x: Record<string, unknown>): O => {
-      const entry = Object.entries(x).find(
-        ([key]) =>
-          key.endsWith("_id") ||
-          key === "id",
-      );
-
-      return {
-        value: String(entry?.[1] ?? ""),
-        label: label(x),
-      };
-    })
-    .filter(
-      (option: O) => Boolean(option.value),
-    );
+    .map((x): O => ({
+      value: String(x[idField] ?? ""),
+      label: label(x),
+    }))
+    .filter((option) => Boolean(option.value));
 };
+
+// ============================================================
+// Status Options
+// ============================================================
 
 const statusOptions: O[] = [
   "Draft",
@@ -53,51 +57,76 @@ const statusOptions: O[] = [
   "Completed",
   "Published",
   "Closed",
-].map(
-  (value): O => ({
-    value,
-    label: value,
-  }),
-);
+].map((value) => ({
+  value,
+  label: value,
+}));
+
+// ============================================================
+// Exams Page
+// ============================================================
 
 export default function ExamsPage() {
-  const [types, setTypes] =
-    useState<O[]>([]);
+  const [types, setTypes] = useState<O[]>([]);
+  const [years, setYears] = useState<O[]>([]);
+  const [terms, setTerms] = useState<O[]>([]);
 
-  const [years, setYears] =
-    useState<O[]>([]);
-
-  const [terms, setTerms] =
-    useState<O[]>([]);
+  // ==========================================================
+  // Load Related Data
+  // ==========================================================
 
   useEffect(() => {
-    void Promise.all([
-      opts(
-        "exam-types/",
-        (x) => String(x.name),
-      ),
+    let active = true;
 
-      opts(
-        "academic-years/",
-        (x) => String(x.year_name),
-      ),
+    const loadOptions = async () => {
+      try {
+        const [
+          typesData,
+          yearsData,
+          termsData,
+        ] = await Promise.all([
+          opts(
+            "exam-types/",
+            "exam_type_id",
+            (x) => String(x.name ?? ""),
+          ),
 
-      opts(
-        "terms/",
-        (x) => String(x.name),
-      ),
-    ]).then(
-      ([
-        typesData,
-        yearsData,
-        termsData,
-      ]) => {
+          opts(
+            "academic-years/",
+            "academic_year_id",
+            (x) => String(x.year_name ?? ""),
+          ),
+
+          opts(
+            "terms/",
+            "term_id",
+            (x) => String(x.name ?? ""),
+          ),
+        ]);
+
+        if (!active) return;
+
         setTypes(typesData);
         setYears(yearsData);
         setTerms(termsData);
-      },
-    );
+      } catch (error) {
+        console.error(
+          "Failed to load examination dropdown options:",
+          error,
+        );
+      }
+    };
+
+    void loadOptions();
+
+    return () => {
+      active = false;
+    };
   }, []);
+
+  // ==========================================================
+  // Render
+  // ==========================================================
 
   return (
     <ExaminationCrudPage
@@ -113,9 +142,9 @@ export default function ExamsPage() {
           {
             key: "exam_name",
             label: "Exam name",
+            type: "text",
             required: true,
           },
-
           {
             key: "exam_type",
             label: "Exam type",
@@ -123,7 +152,6 @@ export default function ExamsPage() {
             required: true,
             options: types,
           },
-
           {
             key: "academic_year",
             label: "Academic year",
@@ -131,7 +159,6 @@ export default function ExamsPage() {
             required: true,
             options: years,
           },
-
           {
             key: "term",
             label: "Term",
@@ -139,28 +166,24 @@ export default function ExamsPage() {
             required: true,
             options: terms,
           },
-
           {
             key: "start_date",
             label: "Start date",
             type: "date",
             required: true,
           },
-
           {
             key: "end_date",
             label: "End date",
             type: "date",
             required: true,
           },
-
           {
             key: "status",
             label: "Status",
             type: "select",
             options: statusOptions,
           },
-
           {
             key: "description",
             label: "Description",
