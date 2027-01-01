@@ -9,6 +9,7 @@ import io
 import os
 import platform
 import subprocess
+from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
 from datetime import timedelta
 
 from django.conf import settings
@@ -64,6 +65,8 @@ from fees.models import Payment
 # SERIALIZERS
 # ==========================================================
 
+
+
 class UserSerializer(serializers.ModelSerializer):
 
     password = serializers.CharField(
@@ -75,9 +78,15 @@ class UserSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
         fields = "__all__"
-        extra_kwargs = {
-            "last_login": {"read_only": True},
-        }
+
+        read_only_fields = (
+            "id",
+            "date_joined",
+            "last_login",
+            "last_password_change",
+            "created_at",
+            "updated_at",
+        )
 
     def create(self, validated_data):
         password = validated_data.pop("password", None)
@@ -88,7 +97,6 @@ class UserSerializer(serializers.ModelSerializer):
             user.set_password(password)
 
         user.save()
-
         return user
 
     def update(self, instance, validated_data):
@@ -103,7 +111,6 @@ class UserSerializer(serializers.ModelSerializer):
             instance.must_change_password = False
 
         instance.save()
-
         return instance
 
 
@@ -1838,6 +1845,7 @@ class UserViewSet(viewsets.ModelViewSet):
     queryset = User.objects.all().order_by(
         "username"
     )
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
 
     serializer_class = UserSerializer
 
