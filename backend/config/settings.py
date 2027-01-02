@@ -1,6 +1,7 @@
 """
 Django settings for config project.
 """
+import os
 
 from pathlib import Path
 from datetime import timedelta
@@ -107,8 +108,8 @@ DATABASES = {
         "PASSWORD": "YourStrongPassword123!",
         "HOST": "127.0.0.1",
         "PORT": "3306",
-        "OPTIONS": {
-            "charset": "utf8mb4",
+         "OPTIONS": {
+            "init_command": "SET sql_mode='STRICT_TRANS_TABLES'",
         },
     }
 }
@@ -264,4 +265,20 @@ LOGOUT_REDIRECT_URL = "/"
 # Email (Development)
 # ==========================================================
 
-EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
+# ==========================================================
+# EMAIL CONFIGURATION - GMAIL SMTP
+# ==========================================================
+
+EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
+
+EMAIL_HOST = "smtp.gmail.com"
+EMAIL_PORT = 587
+EMAIL_USE_TLS = True
+EMAIL_USE_SSL = False
+
+EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "")
+EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "")
+
+DEFAULT_FROM_EMAIL = EMAIL_HOST_USER
+
+EMAIL_TIMEOUT = 20

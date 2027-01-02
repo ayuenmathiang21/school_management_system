@@ -19,6 +19,9 @@ from .views import (
     SystemHealthAPIView,
     DashboardOverviewAPIView,
 
+    PasswordResetRequestAPIView,
+    PasswordResetConfirmAPIView,
+
     # =====================================================
     # System Administration
     # =====================================================
@@ -176,6 +179,21 @@ urlpatterns = [
         "logout/",
         LogoutView.as_view(),
         name="logout",
+    ),
+        # ======================================================
+    # Password Reset
+    # ======================================================
+
+    path(
+        "password-reset/request/",
+        PasswordResetRequestAPIView.as_view(),
+        name="password-reset-request",
+    ),
+
+    path(
+        "password-reset/confirm/",
+        PasswordResetConfirmAPIView.as_view(),
+        name="password-reset-confirm",
     ),
 
     path(

@@ -1,6 +1,63 @@
-from rest_framework.permissions import BasePermission
+
+from rest_framework.permissions import BasePermission, SAFE_METHODS
 
 from .models import Permission
+
+
+# ==========================================================
+# Helper Functions
+# ==========================================================
+
+def is_authenticated_active(user):
+    return (
+        user
+        and user.is_authenticated
+        and user.is_active
+    )
+
+
+def has_role(user, role_code):
+    if not is_authenticated_active(user):
+        return False
+
+    if user.is_superuser:
+        return True
+
+    return user.assigned_roles.filter(
+        role__code=role_code,
+        role__is_active=True,
+        is_active=True,
+    ).exists()
+
+
+def has_any_role(user, role_codes):
+    if not is_authenticated_active(user):
+        return False
+
+    if user.is_superuser:
+        return True
+
+    return user.assigned_roles.filter(
+        role__code__in=role_codes,
+        role__is_active=True,
+        is_active=True,
+    ).exists()
+
+
+def user_has_permission(user, permission_code):
+    if not is_authenticated_active(user):
+        return False
+
+    if user.is_superuser:
+        return True
+
+    return Permission.objects.filter(
+        code=permission_code,
+        is_active=True,
+        permission_roles__role__users__user=user,
+        permission_roles__role__users__is_active=True,
+        permission_roles__role__is_active=True,
+    ).exists()
 
 
 # ==========================================================
@@ -9,572 +66,237 @@ from .models import Permission
 
 class HasPermission(BasePermission):
     """
-    Base permission class that checks whether
-    the authenticated user has a specific permission.
+    Checks whether an authenticated user has a specific
+    permission through an active role.
     """
 
     permission_code = None
 
     def has_permission(self, request, view):
 
-        user = request.user
-
-        if not user or not user.is_authenticated:
+        if not is_authenticated_active(request.user):
             return False
 
-        if user.is_superuser:
+        if request.user.is_superuser:
             return True
 
-        if self.permission_code is None:
+        if not self.permission_code:
             return False
 
-        return Permission.objects.filter(
-            code=self.permission_code,
-            permission_roles__role__users__user=user,
-            permission_roles__role__users__is_active=True,
-            is_active=True,
-        ).exists()
+        return user_has_permission(
+            request.user,
+            self.permission_code,
+        )
 
 
 # ==========================================================
-# Generic Authenticated Permission
+# Generic Authentication
 # ==========================================================
 
 class IsAuthenticatedUser(BasePermission):
 
     def has_permission(self, request, view):
+        return is_authenticated_active(request.user)
 
-        return (
-            request.user
-            and request.user.is_authenticated
-            and request.user.is_active
+
+# ==========================================================
+# Role Permission Base
+# ==========================================================
+
+class RoleRequired(BasePermission):
+    """
+    Base class for checking a user's assigned role.
+    """
+
+    role_code = None
+
+    def has_permission(self, request, view):
+
+        if not self.role_code:
+            return False
+
+        return has_role(
+            request.user,
+            self.role_code,
         )
 
 
 # ==========================================================
-# Administrator Permission
+# Administrative Roles
 # ==========================================================
 
-class IsAdministrator(BasePermission):
+class IsAdministrator(RoleRequired):
+    role_code = "ADMIN"
 
-    def has_permission(self, request, view):
 
-        user = request.user
+class IsPrincipal(RoleRequired):
+    role_code = "PRINCIPAL"
 
-        if not user.is_authenticated:
-            return False
 
-        if user.is_superuser:
-            return True
-
-        return user.user_roles.filter(
-            role__code="ADMIN",
-            is_active=True,
-        ).exists()
+class IsVicePrincipal(RoleRequired):
+    role_code = "VICE_PRINCIPAL"
 
 
 # ==========================================================
-# Principal Permission
+# Academic Roles
 # ==========================================================
 
-class IsPrincipal(BasePermission):
-
-    def has_permission(self, request, view):
-
-        user = request.user
-
-        if not user.is_authenticated:
-            return False
-
-        return user.user_roles.filter(
-            role__code="PRINCIPAL",
-            is_active=True,
-        ).exists()
+class IsTeacher(RoleRequired):
+    role_code = "TEACHER"
 
 
-# ==========================================================
-# Vice Principal Permission
-# ==========================================================
+class IsClassTeacher(RoleRequired):
+    role_code = "CLASS_TEACHER"
 
-class IsVicePrincipal(BasePermission):
 
-    def has_permission(self, request, view):
+class IsExaminationOfficer(RoleRequired):
+    role_code = "EXAMINATION_OFFICER"
 
-        user = request.user
 
-        if not user.is_authenticated:
-            return False
+class IsRegistrar(RoleRequired):
+    role_code = "REGISTRAR"
 
-        return user.user_roles.filter(
-            role__code="VICE_PRINCIPAL",
-            is_active=True,
-        ).exists()
 
-from rest_framework.permissions import BasePermission
+class IsHeadOfDepartment(RoleRequired):
+    role_code = "HEAD_OF_DEPARTMENT"
 
 
 # ==========================================================
-# Teacher Permission
+# Finance Roles
 # ==========================================================
 
-class IsTeacher(BasePermission):
+class IsAccountant(RoleRequired):
+    role_code = "ACCOUNTANT"
 
-    def has_permission(self, request, view):
 
-        user = request.user
-
-        if not user.is_authenticated:
-            return False
-
-        return user.user_roles.filter(
-            role__code="TEACHER",
-            is_active=True,
-        ).exists()
+class IsBursar(RoleRequired):
+    role_code = "BURSAR"
 
 
 # ==========================================================
-# Class Teacher Permission
+# Student Services
 # ==========================================================
 
-class IsClassTeacher(BasePermission):
-
-    def has_permission(self, request, view):
-
-        user = request.user
-
-        if not user.is_authenticated:
-            return False
-
-        return user.user_roles.filter(
-            role__code="CLASS_TEACHER",
-            is_active=True,
-        ).exists()
+class IsStudent(RoleRequired):
+    role_code = "STUDENT"
 
 
-# ==========================================================
-# Accountant Permission
-# ==========================================================
+class IsParent(RoleRequired):
+    role_code = "PARENT"
 
-class IsAccountant(BasePermission):
 
-    def has_permission(self, request, view):
+class IsReceptionist(RoleRequired):
+    role_code = "RECEPTIONIST"
 
-        user = request.user
 
-        if not user.is_authenticated:
-            return False
+class IsSchoolNurse(RoleRequired):
+    role_code = "SCHOOL_NURSE"
 
-        return user.user_roles.filter(
-            role__code="ACCOUNTANT",
-            is_active=True,
-        ).exists()
+
+class IsGuidanceCounselor(RoleRequired):
+    role_code = "GUIDANCE_COUNSELOR"
 
 
 # ==========================================================
-# Registrar Permission
+# Operational Roles
 # ==========================================================
 
-class IsRegistrar(BasePermission):
-
-    def has_permission(self, request, view):
-
-        user = request.user
-
-        if not user.is_authenticated:
-            return False
-
-        return user.user_roles.filter(
-            role__code="REGISTRAR",
-            is_active=True,
-        ).exists()
+class IsLibrarian(RoleRequired):
+    role_code = "LIBRARIAN"
 
 
-# ==========================================================
-# Librarian Permission
-# ==========================================================
+class IsICTOfficer(RoleRequired):
+    role_code = "ICT_OFFICER"
 
-class IsLibrarian(BasePermission):
 
-    def has_permission(self, request, view):
+class IsHostelMaster(RoleRequired):
+    role_code = "HOSTEL_MASTER"
 
-        user = request.user
 
-        if not user.is_authenticated:
-            return False
+class IsHostelWarden(RoleRequired):
+    role_code = "HOSTEL_WARDEN"
 
-        return user.user_roles.filter(
-            role__code="LIBRARIAN",
-            is_active=True,
-        ).exists()
+
+class IsTransportOfficer(RoleRequired):
+    role_code = "TRANSPORT_OFFICER"
+
+
+class IsStoreKeeper(RoleRequired):
+    role_code = "STORE_KEEPER"
+
+
+class IsHumanResourceOfficer(RoleRequired):
+    role_code = "HR_OFFICER"
+
+
+class IsDisciplineMaster(RoleRequired):
+    role_code = "DISCIPLINE_MASTER"
 
 
 # ==========================================================
-# Examination Officer Permission
-# ==========================================================
-
-class IsExaminationOfficer(BasePermission):
-
-    def has_permission(self, request, view):
-
-        user = request.user
-
-        if not user.is_authenticated:
-            return False
-
-        return user.user_roles.filter(
-            role__code="EXAMINATION_OFFICER",
-            is_active=True,
-        ).exists()
-
-
-# ==========================================================
-# Student Permission
-# ==========================================================
-
-class IsStudent(BasePermission):
-
-    def has_permission(self, request, view):
-
-        user = request.user
-
-        if not user.is_authenticated:
-            return False
-
-        return user.user_roles.filter(
-            role__code="STUDENT",
-            is_active=True,
-        ).exists()
-
-
-# ==========================================================
-# Parent Permission
-# ==========================================================
-
-class IsParent(BasePermission):
-
-    def has_permission(self, request, view):
-
-        user = request.user
-
-        if not user.is_authenticated:
-            return False
-
-        return user.user_roles.filter(
-            role__code="PARENT",
-            is_active=True,
-        ).exists()
-
-
-from rest_framework.permissions import BasePermission
-
-
-# ==========================================================
-# Receptionist Permission
-# ==========================================================
-
-class IsReceptionist(BasePermission):
-
-    def has_permission(self, request, view):
-
-        user = request.user
-
-        if not user.is_authenticated:
-            return False
-
-        return user.user_roles.filter(
-            role__code="RECEPTIONIST",
-            is_active=True,
-        ).exists()
-
-
-# ==========================================================
-# Bursar Permission
-# ==========================================================
-
-class IsBursar(BasePermission):
-
-    def has_permission(self, request, view):
-
-        user = request.user
-
-        if not user.is_authenticated:
-            return False
-
-        return user.user_roles.filter(
-            role__code="BURSAR",
-            is_active=True,
-        ).exists()
-
-
-# ==========================================================
-# Head of Department Permission
-# ==========================================================
-
-class IsHeadOfDepartment(BasePermission):
-
-    def has_permission(self, request, view):
-
-        user = request.user
-
-        if not user.is_authenticated:
-            return False
-
-        return user.user_roles.filter(
-            role__code="HEAD_OF_DEPARTMENT",
-            is_active=True,
-        ).exists()
-
-
-# ==========================================================
-# Discipline Master Permission
-# ==========================================================
-
-class IsDisciplineMaster(BasePermission):
-
-    def has_permission(self, request, view):
-
-        user = request.user
-
-        if not user.is_authenticated:
-            return False
-
-        return user.user_roles.filter(
-            role__code="DISCIPLINE_MASTER",
-            is_active=True,
-        ).exists()
-
-
-# ==========================================================
-# School Nurse Permission
-# ==========================================================
-
-class IsSchoolNurse(BasePermission):
-
-    def has_permission(self, request, view):
-
-        user = request.user
-
-        if not user.is_authenticated:
-            return False
-
-        return user.user_roles.filter(
-            role__code="SCHOOL_NURSE",
-            is_active=True,
-        ).exists()
-
-
-# ==========================================================
-# ICT Officer Permission
-# ==========================================================
-
-class IsICTOfficer(BasePermission):
-
-    def has_permission(self, request, view):
-
-        user = request.user
-
-        if not user.is_authenticated:
-            return False
-
-        return user.user_roles.filter(
-            role__code="ICT_OFFICER",
-            is_active=True,
-        ).exists()
-
-
-# ==========================================================
-# Hostel Master Permission
-# ==========================================================
-
-class IsHostelMaster(BasePermission):
-
-    def has_permission(self, request, view):
-
-        user = request.user
-
-        if not user.is_authenticated:
-            return False
-
-        return user.user_roles.filter(
-            role__code="HOSTEL_MASTER",
-            is_active=True,
-        ).exists()
-
-
-# ==========================================================
-# Hostel Warden Permission
-# ==========================================================
-
-class IsHostelWarden(BasePermission):
-
-    def has_permission(self, request, view):
-
-        user = request.user
-
-        if not user.is_authenticated:
-            return False
-
-        return user.user_roles.filter(
-            role__code="HOSTEL_WARDEN",
-            is_active=True,
-        ).exists()
-
-
-# ==========================================================
-# Transport Officer Permission
-# ==========================================================
-
-class IsTransportOfficer(BasePermission):
-
-    def has_permission(self, request, view):
-
-        user = request.user
-
-        if not user.is_authenticated:
-            return False
-
-        return user.user_roles.filter(
-            role__code="TRANSPORT_OFFICER",
-            is_active=True,
-        ).exists()
-
-
-# ==========================================================
-# Store Keeper Permission
-# ==========================================================
-
-class IsStoreKeeper(BasePermission):
-
-    def has_permission(self, request, view):
-
-        user = request.user
-
-        if not user.is_authenticated:
-            return False
-
-        return user.user_roles.filter(
-            role__code="STORE_KEEPER",
-            is_active=True,
-        ).exists()
-
-
-# ==========================================================
-# Human Resource Officer Permission
-# ==========================================================
-
-class IsHumanResourceOfficer(BasePermission):
-
-    def has_permission(self, request, view):
-
-        user = request.user
-
-        if not user.is_authenticated:
-            return False
-
-        return user.user_roles.filter(
-            role__code="HR_OFFICER",
-            is_active=True,
-        ).exists()
-
-
-# ==========================================================
-# Guidance and Counseling Permission
-# ==========================================================
-
-class IsGuidanceCounselor(BasePermission):
-
-    def has_permission(self, request, view):
-
-        user = request.user
-
-        if not user.is_authenticated:
-            return False
-
-        return user.user_roles.filter(
-            role__code="GUIDANCE_COUNSELOR",
-            is_active=True,
-        ).exists()
-
-
-from rest_framework.permissions import SAFE_METHODS, BasePermission
-
-
-# ==========================================================
-# Read Only Permission
+# Read-Only Permission
 # ==========================================================
 
 class ReadOnly(BasePermission):
     """
-    Allows only GET, HEAD and OPTIONS requests.
+    Allows GET, HEAD and OPTIONS requests.
     """
 
     def has_permission(self, request, view):
-
         return request.method in SAFE_METHODS
 
 
 # ==========================================================
-# Owner Or Read Only Permission
+# Owner Or Read Only
 # ==========================================================
 
 class IsOwnerOrReadOnly(BasePermission):
-    """
-    Object owner has full access.
-    Others have read-only access.
-    """
 
     def has_permission(self, request, view):
-
-        return (
-            request.user
-            and request.user.is_authenticated
-        )
+        return is_authenticated_active(request.user)
 
     def has_object_permission(self, request, view, obj):
 
         if request.method in SAFE_METHODS:
             return True
 
-        if hasattr(obj, "user"):
-            return obj.user == request.user
-
-        if hasattr(obj, "owner"):
-            return obj.owner == request.user
-
-        if hasattr(obj, "created_by"):
-            return obj.created_by == request.user
-
-        return False
-
-
-# ==========================================================
-# Self Or Administrator Permission
-# ==========================================================
-
-class IsSelfOrAdmin(BasePermission):
-    """
-    User can manage their own record.
-    Administrators can manage any record.
-    """
-
-    def has_permission(self, request, view):
-
-        return (
-            request.user
-            and request.user.is_authenticated
-        )
-
-    def has_object_permission(self, request, view, obj):
-
         user = request.user
 
         if user.is_superuser:
             return True
 
-        if user.user_roles.filter(
-            role__code="ADMIN",
-            is_active=True,
-        ).exists():
+        if hasattr(obj, "user"):
+            return obj.user == user
+
+        if hasattr(obj, "owner"):
+            return obj.owner == user
+
+        if hasattr(obj, "created_by"):
+            return obj.created_by == user
+
+        return False
+
+
+# ==========================================================
+# Self Or Administrator
+# ==========================================================
+
+class IsSelfOrAdmin(BasePermission):
+
+    def has_permission(self, request, view):
+        return is_authenticated_active(request.user)
+
+    def has_object_permission(self, request, view, obj):
+
+        user = request.user
+
+        if not is_authenticated_active(user):
+            return False
+
+        if user.is_superuser:
+            return True
+
+        if has_role(user, "ADMIN"):
             return True
 
         return obj == user
@@ -585,28 +307,13 @@ class IsSelfOrAdmin(BasePermission):
 # ==========================================================
 
 class AdminOrReadOnly(BasePermission):
-    """
-    Everyone can read.
-    Only administrators can modify.
-    """
 
     def has_permission(self, request, view):
 
         if request.method in SAFE_METHODS:
             return True
 
-        user = request.user
-
-        if not user.is_authenticated:
-            return False
-
-        if user.is_superuser:
-            return True
-
-        return user.user_roles.filter(
-            role__code="ADMIN",
-            is_active=True,
-        ).exists()
+        return has_role(request.user, "ADMIN")
 
 
 # ==========================================================
@@ -614,50 +321,35 @@ class AdminOrReadOnly(BasePermission):
 # ==========================================================
 
 class TeacherOrReadOnly(BasePermission):
-    """
-    Everyone can read.
-    Teachers and administrators can modify.
-    """
 
     def has_permission(self, request, view):
 
         if request.method in SAFE_METHODS:
             return True
 
-        user = request.user
-
-        if not user.is_authenticated:
-            return False
-
-        if user.is_superuser:
-            return True
-
-        return user.user_roles.filter(
-            role__code__in=[
+        return has_any_role(
+            request.user,
+            [
                 "ADMIN",
                 "PRINCIPAL",
                 "VICE_PRINCIPAL",
                 "TEACHER",
             ],
-            is_active=True,
-        ).exists()
+        )
 
 
 # ==========================================================
-# Staff Only Permission
+# Staff Only
 # ==========================================================
 
 class StaffOnly(BasePermission):
-    """
-    Allows authenticated staff members only.
-    """
 
     def has_permission(self, request, view):
 
         user = request.user
 
         return (
-            user.is_authenticated
+            is_authenticated_active(user)
             and user.is_staff
         )
 
@@ -667,18 +359,9 @@ class StaffOnly(BasePermission):
 # ==========================================================
 
 class ActiveUserRequired(BasePermission):
-    """
-    User account must be active.
-    """
 
     def has_permission(self, request, view):
-
-        user = request.user
-
-        return (
-            user.is_authenticated
-            and user.is_active
-        )
+        return is_authenticated_active(request.user)
 
 
 # ==========================================================
@@ -686,16 +369,13 @@ class ActiveUserRequired(BasePermission):
 # ==========================================================
 
 class UnlockedUserRequired(BasePermission):
-    """
-    User account must not be locked.
-    """
 
     def has_permission(self, request, view):
 
         user = request.user
 
         return (
-            user.is_authenticated
+            is_authenticated_active(user)
             and not user.is_locked
         )
 
@@ -705,15 +385,14 @@ class UnlockedUserRequired(BasePermission):
 # ==========================================================
 
 class IsSuperUser(BasePermission):
-    """
-    Superusers only.
-    """
 
     def has_permission(self, request, view):
 
+        user = request.user
+
         return (
-            request.user.is_authenticated
-            and request.user.is_superuser
+            is_authenticated_active(user)
+            and user.is_superuser
         )
 
 
@@ -722,23 +401,15 @@ class IsSuperUser(BasePermission):
 # ==========================================================
 
 class ActiveStaffRequired(BasePermission):
-    """
-    User must be active and a staff member.
-    """
 
     def has_permission(self, request, view):
 
         user = request.user
 
         return (
-            user.is_authenticated
-            and user.is_active
+            is_authenticated_active(user)
             and user.is_staff
         )
-
-from rest_framework.permissions import BasePermission
-
-from .models import Permission
 
 
 # ==========================================================
@@ -746,25 +417,18 @@ from .models import Permission
 # ==========================================================
 
 class HasAnyRole(BasePermission):
-    """
-    Grant access if the user has at least one of the
-    roles defined in the view.
-    """
 
     def has_permission(self, request, view):
 
         roles = getattr(view, "required_roles", [])
 
-        if not request.user.is_authenticated:
+        if not roles:
             return False
 
-        if request.user.is_superuser:
-            return True
-
-        return request.user.user_roles.filter(
-            role__code__in=roles,
-            is_active=True,
-        ).exists()
+        return has_any_role(
+            request.user,
+            roles,
+        )
 
 
 # ==========================================================
@@ -772,32 +436,29 @@ class HasAnyRole(BasePermission):
 # ==========================================================
 
 class HasAllRoles(BasePermission):
-    """
-    Grant access only if the user has all required roles.
-    """
 
     def has_permission(self, request, view):
 
-        roles = getattr(view, "required_roles", [])
+        user = request.user
+        roles = set(getattr(view, "required_roles", []))
 
-        if not request.user.is_authenticated:
+        if not roles or not is_authenticated_active(user):
             return False
 
-        if request.user.is_superuser:
+        if user.is_superuser:
             return True
 
-        user_roles = set(
-
-            request.user.user_roles.filter(
-                is_active=True
+        assigned_roles = set(
+            user.assigned_roles.filter(
+                is_active=True,
+                role__is_active=True,
             ).values_list(
                 "role__code",
                 flat=True,
             )
-
         )
 
-        return set(roles).issubset(user_roles)
+        return roles.issubset(assigned_roles)
 
 
 # ==========================================================
@@ -805,30 +466,24 @@ class HasAllRoles(BasePermission):
 # ==========================================================
 
 class HasAnyPermission(BasePermission):
-    """
-    Grant access if the user has at least one
-    permission defined in the view.
-    """
 
     def has_permission(self, request, view):
 
-        permissions = getattr(
-            view,
-            "required_permissions",
-            [],
-        )
+        user = request.user
+        permissions = getattr(view, "required_permissions", [])
 
-        if not request.user.is_authenticated:
+        if not permissions or not is_authenticated_active(user):
             return False
 
-        if request.user.is_superuser:
+        if user.is_superuser:
             return True
 
         return Permission.objects.filter(
             code__in=permissions,
             is_active=True,
-            permission_roles__role__users__user=request.user,
+            permission_roles__role__users__user=user,
             permission_roles__role__users__is_active=True,
+            permission_roles__role__is_active=True,
         ).exists()
 
 
@@ -837,329 +492,118 @@ class HasAnyPermission(BasePermission):
 # ==========================================================
 
 class HasAllPermissions(BasePermission):
-    """
-    Grant access only if the user has every permission
-    required by the view.
-    """
 
     def has_permission(self, request, view):
 
-        permissions = getattr(
-            view,
-            "required_permissions",
-            [],
+        user = request.user
+        permissions = set(
+            getattr(view, "required_permissions", [])
         )
 
-        if not request.user.is_authenticated:
+        if not permissions or not is_authenticated_active(user):
             return False
 
-        if request.user.is_superuser:
+        if user.is_superuser:
             return True
 
-        user_permissions = set(
-
+        assigned_permissions = set(
             Permission.objects.filter(
-                permission_roles__role__users__user=request.user,
-                permission_roles__role__users__is_active=True,
                 is_active=True,
+                permission_roles__role__users__user=user,
+                permission_roles__role__users__is_active=True,
+                permission_roles__role__is_active=True,
             ).values_list(
                 "code",
                 flat=True,
-            )
-
+            ).distinct()
         )
 
-        return set(permissions).issubset(user_permissions)
+        return permissions.issubset(assigned_permissions)
 
 
 # ==========================================================
-# User Management Permission
+# Module Permission Base
 # ==========================================================
 
-class CanManageUsers(HasAnyPermission):
+class ModulePermission(HasPermission):
+    """
+    Checks a specific module permission code.
+    """
 
+    permission_code = None
+
+
+# ==========================================================
+# Module Permissions
+# ==========================================================
+
+class CanManageUsers(ModulePermission):
     permission_code = "MANAGE_USERS"
 
-    def has_permission(self, request, view):
 
-        view.required_permissions = [
-            "MANAGE_USERS",
-        ]
-
-        return super().has_permission(
-            request,
-            view,
-        )
-
-
-# ==========================================================
-# Academic Management Permission
-# ==========================================================
-
-class CanManageAcademics(HasAnyPermission):
-
-    permission_code = "MANAGE_ACADEMICS"
-
-    def has_permission(self, request, view):
-
-        view.required_permissions = [
-            "MANAGE_ACADEMICS",
-        ]
-
-        return super().has_permission(
-            request,
-            view,
-        )
-
-
-# ==========================================================
-# Examination Management Permission
-# ==========================================================
-
-class CanManageExaminations(HasAnyPermission):
-
-    permission_code = "MANAGE_EXAMINATIONS"
-
-    def has_permission(self, request, view):
-
-        view.required_permissions = [
-            "MANAGE_EXAMINATIONS",
-        ]
-
-        return super().has_permission(
-            request,
-            view,
-        )
-
-
-# ==========================================================
-# Fee Management Permission
-# ==========================================================
-
-class CanManageFees(HasAnyPermission):
-
-    permission_code = "MANAGE_FEES"
-
-    def has_permission(self, request, view):
-
-        view.required_permissions = [
-            "MANAGE_FEES",
-        ]
-
-        return super().has_permission(
-            request,
-            view,
-        )
-
-
-# ==========================================================
-# Attendance Management Permission
-# ==========================================================
-
-class CanManageAttendance(HasAnyPermission):
-
-    permission_code = "MANAGE_ATTENDANCE"
-
-    def has_permission(self, request, view):
-
-        view.required_permissions = [
-            "MANAGE_ATTENDANCE",
-        ]
-
-        return super().has_permission(
-            request,
-            view,
-        )
-
-
-# ==========================================================
-# Reports Permission
-# ==========================================================
-
-class CanViewReports(HasAnyPermission):
-
-    permission_code = "VIEW_REPORTS"
-
-    def has_permission(self, request, view):
-
-        view.required_permissions = [
-            "VIEW_REPORTS",
-        ]
-
-        return super().has_permission(
-            request,
-            view,
-        )
-
-
-# ==========================================================
-# Student Management Permission
-# ==========================================================
-
-class CanManageStudents(HasAnyPermission):
-
+class CanManageStudents(ModulePermission):
     permission_code = "MANAGE_STUDENTS"
 
-    def has_permission(self, request, view):
 
-        view.required_permissions = [
-            "MANAGE_STUDENTS",
-        ]
-
-        return super().has_permission(request, view)
-
-
-# ==========================================================
-# Teacher Management Permission
-# ==========================================================
-
-class CanManageTeachers(HasAnyPermission):
-
+class CanManageTeachers(ModulePermission):
     permission_code = "MANAGE_TEACHERS"
 
-    def has_permission(self, request, view):
 
-        view.required_permissions = [
-            "MANAGE_TEACHERS",
-        ]
-
-        return super().has_permission(request, view)
+class CanManageAcademics(ModulePermission):
+    permission_code = "MANAGE_ACADEMICS"
 
 
-# ==========================================================
-# Library Management Permission
-# ==========================================================
+class CanManageExaminations(ModulePermission):
+    permission_code = "MANAGE_EXAMINATIONS"
 
-class CanManageLibrary(HasAnyPermission):
 
+class CanManageAttendance(ModulePermission):
+    permission_code = "MANAGE_ATTENDANCE"
+
+
+class CanManageFees(ModulePermission):
+    permission_code = "MANAGE_FEES"
+
+
+class CanManageLibrary(ModulePermission):
     permission_code = "MANAGE_LIBRARY"
 
-    def has_permission(self, request, view):
 
-        view.required_permissions = [
-            "MANAGE_LIBRARY",
-        ]
-
-        return super().has_permission(request, view)
-
-
-# ==========================================================
-# Hostel Management Permission
-# ==========================================================
-
-class CanManageHostel(HasAnyPermission):
-
+class CanManageHostel(ModulePermission):
     permission_code = "MANAGE_HOSTEL"
 
-    def has_permission(self, request, view):
 
-        view.required_permissions = [
-            "MANAGE_HOSTEL",
-        ]
-
-        return super().has_permission(request, view)
-
-
-# ==========================================================
-# Transport Management Permission
-# ==========================================================
-
-class CanManageTransport(HasAnyPermission):
-
+class CanManageTransport(ModulePermission):
     permission_code = "MANAGE_TRANSPORT"
 
-    def has_permission(self, request, view):
 
-        view.required_permissions = [
-            "MANAGE_TRANSPORT",
-        ]
-
-        return super().has_permission(request, view)
-
-
-# ==========================================================
-# Human Resource Management Permission
-# ==========================================================
-
-class CanManageHR(HasAnyPermission):
-
+class CanManageHR(ModulePermission):
     permission_code = "MANAGE_HR"
 
-    def has_permission(self, request, view):
 
-        view.required_permissions = [
-            "MANAGE_HR",
-        ]
-
-        return super().has_permission(request, view)
-
-
-# ==========================================================
-# Payroll Management Permission
-# ==========================================================
-
-class CanManagePayroll(HasAnyPermission):
-
+class CanManagePayroll(ModulePermission):
     permission_code = "MANAGE_PAYROLL"
 
-    def has_permission(self, request, view):
 
-        view.required_permissions = [
-            "MANAGE_PAYROLL",
-        ]
-
-        return super().has_permission(request, view)
-
-
-# ==========================================================
-# Inventory Management Permission
-# ==========================================================
-
-class CanManageInventory(HasAnyPermission):
-
+class CanManageInventory(ModulePermission):
     permission_code = "MANAGE_INVENTORY"
 
-    def has_permission(self, request, view):
 
-        view.required_permissions = [
-            "MANAGE_INVENTORY",
-        ]
-
-        return super().has_permission(request, view)
-
-
-# ==========================================================
-# Timetable Management Permission
-# ==========================================================
-
-class CanManageTimetable(HasAnyPermission):
-
+class CanManageTimetable(ModulePermission):
     permission_code = "MANAGE_TIMETABLE"
 
-    def has_permission(self, request, view):
 
-        view.required_permissions = [
-            "MANAGE_TIMETABLE",
-        ]
-
-        return super().has_permission(request, view)
-
-
-# ==========================================================
-# System Administration Permission
-# ==========================================================
-
-class CanManageSystem(HasAnyPermission):
+class CanManageSystem(ModulePermission):
+    """
+    System management is controlled through the custom RBAC
+    permission system. Superusers are allowed by HasPermission.
+    """
 
     permission_code = "MANAGE_SYSTEM"
 
-    def has_permission(self, request, view):
 
-        view.required_permissions = [
-            "MANAGE_SYSTEM",
-        ]
-
-        return super().has_permission(request, view)
+class CanViewReports(ModulePermission):
+    permission_code = "VIEW_REPORTS"
 
 
 # ==========================================================
@@ -1167,45 +611,37 @@ class CanManageSystem(HasAnyPermission):
 # ==========================================================
 
 __all__ = [
-
-    # Base
     "HasPermission",
     "IsAuthenticatedUser",
 
-    # Administrative Roles
     "IsAdministrator",
     "IsPrincipal",
     "IsVicePrincipal",
 
-    # Academic Roles
     "IsTeacher",
     "IsClassTeacher",
     "IsExaminationOfficer",
     "IsRegistrar",
+    "IsHeadOfDepartment",
 
-    # Finance Roles
     "IsAccountant",
     "IsBursar",
 
-    # Student Services
     "IsStudent",
     "IsParent",
     "IsReceptionist",
     "IsSchoolNurse",
     "IsGuidanceCounselor",
 
-    # Operational Roles
     "IsICTOfficer",
     "IsLibrarian",
     "IsTransportOfficer",
     "IsHostelMaster",
     "IsHostelWarden",
     "IsStoreKeeper",
-    "IsHeadOfDepartment",
     "IsDisciplineMaster",
     "IsHumanResourceOfficer",
 
-    # Generic Permissions
     "ReadOnly",
     "IsOwnerOrReadOnly",
     "IsSelfOrAdmin",
@@ -1217,13 +653,12 @@ __all__ = [
     "IsSuperUser",
     "ActiveStaffRequired",
 
-    # Role & Permission Helpers
+    "RoleRequired",
     "HasAnyRole",
     "HasAllRoles",
     "HasAnyPermission",
     "HasAllPermissions",
 
-    # Module Permissions
     "CanManageUsers",
     "CanManageStudents",
     "CanManageTeachers",
@@ -1241,25 +676,3 @@ __all__ = [
     "CanManageSystem",
     "CanViewReports",
 ]
-from rest_framework.permissions import BasePermission
-
-
-class CanManageSystem(BasePermission):
-    """
-    Allows access only to system administrators.
-    """
-
-    message = "You do not have permission to manage the system."
-
-    def has_permission(self, request, view):
-
-        user = request.user
-
-        return (
-            user.is_authenticated
-            and (
-                user.is_superuser
-                or user.is_staff
-                or user.has_perm("core.manage_system")
-            )
-        )

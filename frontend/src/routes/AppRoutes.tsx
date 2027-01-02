@@ -13,7 +13,6 @@ const StudentCreatePage = lazy(() => import("../pages/students/StudentCreatePage
 const StudentDetailPage = lazy(() => import("../pages/students/StudentDetailPage"));
 const StudentEditPage = lazy(() => import("../pages/students/StudentEditPage"));
 import DashboardLayout from "../layouts/DashboardLayout";
-import AuthLayout from "../layouts/AuthLayout";
 import { PERMISSIONS } from "../constants/permissions";
 const ParentsPage = lazy(  () => import("../features/parents/pages/ParentsPage"));
 const ParentDetailPage = lazy(() => import("../features/parents/pages/ParentDetailPage"));
@@ -69,11 +68,11 @@ const ChangePassword = lazy(() => import("../pages/ChangePassword"));
 
 export default function AppRoutes() {
   return <BrowserRouter><Suspense fallback={<div className="route-loading" role="status" aria-live="polite">Loading page…</div>}><Routes>
-    <Route element={<AuthLayout />}>
+    
       <Route path="/login" element={<Login />} />
       <Route path="/forgot-password" element={<ForgotPassword />} />
       <Route path="/reset-password" element={<ResetPassword />} />
-    </Route>
+   
     <Route path="/verify-email" element={<VerifyEmail />} />
     <Route path="/forbidden" element={<Forbidden />} />
     <Route element={<ProtectedRoute />}>

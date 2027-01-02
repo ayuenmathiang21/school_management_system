@@ -179,42 +179,6 @@ button.danger-text:hover:not(:disabled) {
    4. AUTHENTICATION / LOGIN
 ========================================================= */
 
-.auth-layout {
-  min-height: 100vh;
-}
-
-.login-container {
-  min-height: 100vh;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
-}
-
-.login-card {
-  width: 100%;
-  max-width: 420px;
-  padding: 34px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  box-shadow: 0 12px 35px rgba(15, 42, 75, 0.08);
-}
-
-.login-card h1 {
-  margin-top: 0;
-  color: var(--text);
-}
-
-.login-card label,
-.form-card label {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-bottom: 18px;
-  font-weight: 600;
-}
-
 /* =========================================================
    5. MAIN APPLICATION LAYOUT
 ========================================================= */

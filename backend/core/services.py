@@ -1,18 +1,20 @@
+
+import os
+from datetime import timedelta
+
 from django.contrib.auth import authenticate
 from django.contrib.auth.hashers import check_password
+from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.core.mail import send_mail
 from django.db import transaction
 from django.utils import timezone
-from django.core.exceptions import ValidationError
-from django.conf import settings
-from django.core.mail import send_mail
+
 from .models import (
     APIKey,
     BackupHistory,
     FileAttachment,
     SystemAnnouncement,
-)
-
-from .models import (
     User,
     Role,
     Permission,
@@ -22,12 +24,16 @@ from .models import (
     ActivityLog,
     Notification,
     UserSession,
-     SMSProvider,
+    SMSProvider,
     LoginAttempt,
     PasswordHistory,
     SystemSetting,
 )
 
+
+# ==========================================================
+# Authentication Service
+# ==========================================================
 
 class AuthenticationService:
 
@@ -64,7 +70,7 @@ class AuthenticationService:
         failure_reason="",
     ):
 
-        LoginAttempt.objects.create(
+        return LoginAttempt.objects.create(
             username=username,
             success=success,
             ip_address=ip_address,
@@ -85,7 +91,7 @@ class AuthenticationService:
 
         user.reset_failed_login()
 
-        UserSession.objects.create(
+        return UserSession.objects.create(
             user=user,
             session_key=session_key,
             ip_address=ip_address,
@@ -98,9 +104,7 @@ class AuthenticationService:
     def failed_login(user):
 
         if user:
-
             user.increment_failed_login()
-
 
     @staticmethod
     def logout(session_key):
@@ -111,9 +115,9 @@ class AuthenticationService:
         ).first()
 
         if session:
-
             session.end_session()
 
+        return session
 
     @staticmethod
     @transaction.atomic
@@ -124,22 +128,24 @@ class AuthenticationService:
     ):
 
         if not user.check_password(old_password):
-
             raise ValidationError(
                 "Current password is incorrect."
             )
 
+        # Enforce the configured password policy.
+        PasswordPolicyService.validate(new_password)
+
+        # Prevent reuse of previous passwords.
         history = PasswordHistory.objects.filter(
             user=user,
         )
 
-        for item in history:
+        for item in history.iterator():
 
             if check_password(
                 new_password,
                 item.password,
             ):
-
                 raise ValidationError(
                     "You cannot reuse an old password."
                 )
@@ -148,15 +154,16 @@ class AuthenticationService:
 
         user.last_password_change = timezone.now()
 
+        # signals.py records the previous password hash.
+        # Do not create another PasswordHistory record here.
         user.save()
-
-        PasswordHistory.objects.create(
-            user=user,
-            password=user.password,
-        )
 
         return user
 
+
+# ==========================================================
+# Role Service
+# ==========================================================
 
 class RoleService:
 
@@ -167,6 +174,11 @@ class RoleService:
         role,
         assigned_by=None,
     ):
+
+        if not role.is_active:
+            raise ValidationError(
+                "Cannot assign an inactive role."
+            )
 
         user_role, created = UserRole.objects.get_or_create(
             user=user,
@@ -180,7 +192,6 @@ class RoleService:
         if not created and not user_role.is_active:
 
             user_role.is_active = True
-
             user_role.assigned_by = assigned_by
 
             user_role.save(
@@ -192,13 +203,9 @@ class RoleService:
 
         return user_role
 
-
     @staticmethod
     @transaction.atomic
-    def remove_role(
-        user,
-        role,
-    ):
+    def remove_role(user, role):
 
         assignment = UserRole.objects.filter(
             user=user,
@@ -211,9 +218,7 @@ class RoleService:
             assignment.is_active = False
 
             assignment.save(
-                update_fields=[
-                    "is_active",
-                ]
+                update_fields=["is_active"]
             )
 
         return assignment
@@ -226,6 +231,13 @@ class RoleService:
         assigned_by=None,
     ):
 
+        # Remove duplicate role objects.
+        unique_roles = {
+            role.pk: role
+            for role in roles
+        }
+
+        # Deactivate existing assignments.
         UserRole.objects.filter(
             user=user,
         ).update(
@@ -234,17 +246,15 @@ class RoleService:
 
         assignments = []
 
-        for role in roles:
+        for role in unique_roles.values():
 
-            assignments.append(
-
-                RoleService.assign_role(
-                    user=user,
-                    role=role,
-                    assigned_by=assigned_by,
-                )
-
+            assignment = RoleService.assign_role(
+                user=user,
+                role=role,
+                assigned_by=assigned_by,
             )
+
+            assignments.append(assignment)
 
         return assignments
 
@@ -254,12 +264,21 @@ class RoleService:
         return Role.objects.filter(
             users__user=user,
             users__is_active=True,
-        )
+            is_active=True,
+        ).distinct()
+
+
+# ==========================================================
+# Permission Service
+# ==========================================================
 
 class PermissionService:
 
     @staticmethod
     def get_user_permissions(user):
+
+        if not user or not user.is_authenticated or not user.is_active:
+            return Permission.objects.none()
 
         if user.is_superuser:
 
@@ -270,17 +289,12 @@ class PermissionService:
         return Permission.objects.filter(
             permission_roles__role__users__user=user,
             permission_roles__role__users__is_active=True,
+            permission_roles__role__is_active=True,
             is_active=True,
         ).distinct()
 
     @staticmethod
-    def has_permission(
-        user,
-        permission_code,
-    ):
-
-        if user.is_superuser:
-            return True
+    def has_permission(user, permission_code):
 
         return PermissionService.get_user_permissions(
             user
@@ -288,13 +302,19 @@ class PermissionService:
             code=permission_code,
         ).exists()
 
-
     @staticmethod
     @transaction.atomic
-    def grant_permission(
-        role,
-        permission,
-    ):
+    def grant_permission(role, permission):
+
+        if not role.is_active:
+            raise ValidationError(
+                "Cannot grant permissions to an inactive role."
+            )
+
+        if not permission.is_active:
+            raise ValidationError(
+                "Cannot grant an inactive permission."
+            )
 
         role_permission, _ = RolePermission.objects.get_or_create(
             role=role,
@@ -305,12 +325,9 @@ class PermissionService:
 
     @staticmethod
     @transaction.atomic
-    def revoke_permission(
-        role,
-        permission,
-    ):
+    def revoke_permission(role, permission):
 
-        RolePermission.objects.filter(
+        return RolePermission.objects.filter(
             role=role,
             permission=permission,
         ).delete()
@@ -320,9 +337,14 @@ class PermissionService:
 
         return Permission.objects.filter(
             permission_roles__role=role,
+            permission_roles__role__is_active=True,
             is_active=True,
-        )
+        ).distinct()
 
+
+# ==========================================================
+# Audit Service
+# ==========================================================
 
 class AuditService:
 
@@ -347,13 +369,8 @@ class AuditService:
             user_agent=user_agent,
         )
 
-
     @staticmethod
-    def log_login(
-        user,
-        ip_address=None,
-        user_agent="",
-    ):
+    def log_login(user, ip_address=None, user_agent=""):
 
         return AuditService.log(
             user=user,
@@ -365,11 +382,7 @@ class AuditService:
         )
 
     @staticmethod
-    def log_logout(
-        user,
-        ip_address=None,
-        user_agent="",
-    ):
+    def log_logout(user, ip_address=None, user_agent=""):
 
         return AuditService.log(
             user=user,
@@ -440,6 +453,11 @@ class AuditService:
             user_agent=user_agent,
         )
 
+
+# ==========================================================
+# Activity Service
+# ==========================================================
+
 class ActivityService:
 
     @staticmethod
@@ -471,13 +489,11 @@ class ActivityService:
     ):
 
         object_type = ""
-
         object_id = ""
 
         if instance:
 
             object_type = instance.__class__.__name__
-
             object_id = instance.pk
 
         return ActivityService.log(
@@ -488,6 +504,11 @@ class ActivityService:
             object_type=object_type,
             object_id=object_id,
         )
+
+
+# ==========================================================
+# Notification Service
+# ==========================================================
 
 class NotificationService:
 
@@ -518,14 +539,14 @@ class NotificationService:
 
         for recipient in recipients:
 
-            notification = Notification.objects.create(
-                recipient=recipient,
-                title=title,
-                message=message,
-                priority=priority,
+            notifications.append(
+                Notification.objects.create(
+                    recipient=recipient,
+                    title=title,
+                    message=message,
+                    priority=priority,
+                )
             )
-
-            notifications.append(notification)
 
         return notifications
 
@@ -536,19 +557,20 @@ class NotificationService:
 
         return notification
 
-
     @staticmethod
     def mark_all_as_read(user):
 
-        notifications = Notification.objects.filter(
+        now = timezone.now()
+
+        updated_count = Notification.objects.filter(
             recipient=user,
             is_read=False,
+        ).update(
+            is_read=True,
+            read_at=now,
         )
 
-        for notification in notifications:
-            notification.mark_as_read()
-
-        return notifications.count()
+        return updated_count
 
     @staticmethod
     def unread(user):
@@ -557,6 +579,11 @@ class NotificationService:
             recipient=user,
             is_read=False,
         ).order_by("-created_at")
+
+
+# ==========================================================
+# Email Service
+# ==========================================================
 
 class EmailService:
 
@@ -612,13 +639,15 @@ class EmailService:
             recipients=recipients,
         )
 
+
+# ==========================================================
+# SMS Service
+# ==========================================================
+
 class SMSService:
 
     @staticmethod
-    def send_sms(
-        phone_number,
-        message,
-    ):
+    def send_sms(phone_number, message):
 
         provider = SMSProvider.objects.filter(
             is_active=True,
@@ -631,38 +660,37 @@ class SMSService:
                 "No active SMS provider configured."
             )
 
-        # Integrate with your SMS gateway here
-        # Example:
-        # Twilio
-        # Africa's Talking
-        # Infobip
+        # Gateway integration is still required.
+        # This method does not actually send an SMS yet.
 
         return {
             "provider": provider.provider,
             "phone_number": phone_number,
             "message": message,
-            "status": "queued",
+            "status": "pending_integration",
         }
 
-
     @staticmethod
-    def send_bulk_sms(
-        phone_numbers,
-        message,
-    ):
+    def send_bulk_sms(phone_numbers, message):
 
         results = []
 
         for phone in phone_numbers:
 
-            result = SMSService.send_sms(
-                phone_number=phone,
-                message=message,
+            results.append(
+                SMSService.send_sms(
+                    phone_number=phone,
+                    message=message,
+                )
             )
 
-            results.append(result)
 
         return results
+
+
+# ==========================================================
+# User Service
+# ==========================================================
 
 class UserService:
 
@@ -677,6 +705,13 @@ class UserService:
         **extra_fields,
     ):
 
+        PasswordPolicyService.validate(password)
+
+        # User creation signal automatically creates:
+        # 1. UserPreference
+        # 2. Initial PasswordHistory
+        # 3. AuditLog
+
         user = User.objects.create_user(
             username=username,
             email=email,
@@ -684,11 +719,6 @@ class UserService:
             first_name=first_name,
             last_name=last_name,
             **extra_fields,
-        )
-
-        PasswordHistory.objects.create(
-            user=user,
-            password=user.password,
         )
 
         return user
@@ -699,9 +729,7 @@ class UserService:
         user.is_active = True
 
         user.save(
-            update_fields=[
-                "is_active",
-            ]
+            update_fields=["is_active"]
         )
 
         return user
@@ -712,13 +740,10 @@ class UserService:
         user.is_active = False
 
         user.save(
-            update_fields=[
-                "is_active",
-            ]
+            update_fields=["is_active"]
         )
 
         return user
-
 
     @staticmethod
     def lock_user(user):
@@ -726,9 +751,7 @@ class UserService:
         user.is_locked = True
 
         user.save(
-            update_fields=[
-                "is_locked",
-            ]
+            update_fields=["is_locked"]
         )
 
         return user
@@ -737,7 +760,6 @@ class UserService:
     def unlock_user(user):
 
         user.is_locked = False
-
         user.failed_login_attempts = 0
 
         user.save(
@@ -756,12 +778,16 @@ class UserService:
         for field, value in data.items():
 
             if hasattr(user, field):
-
                 setattr(user, field, value)
 
         user.save()
 
         return user
+
+
+# ==========================================================
+# Session Service
+# ==========================================================
 
 class SessionService:
 
@@ -773,7 +799,6 @@ class SessionService:
             is_active=True,
         )
 
-
     @staticmethod
     def terminate_session(session_key):
 
@@ -783,7 +808,6 @@ class SessionService:
         ).first()
 
         if session:
-
             session.end_session()
 
         return session
@@ -791,36 +815,36 @@ class SessionService:
     @staticmethod
     def terminate_all_sessions(user):
 
-        sessions = UserSession.objects.filter(
+        now = timezone.now()
+
+        return UserSession.objects.filter(
             user=user,
             is_active=True,
+        ).update(
+            is_active=False,
+            logout_time=now,
+            last_activity=now,
         )
-
-        count = 0
-
-        for session in sessions:
-
-            session.end_session()
-
-            count += 1
-
-        return count
 
     @staticmethod
     def cleanup_expired(days=30):
 
-        cutoff = timezone.now() - timezone.timedelta(days=days)
+        cutoff = timezone.now() - timedelta(days=days)
+        now = timezone.now()
 
-        sessions = UserSession.objects.filter(
+        return UserSession.objects.filter(
             last_activity__lt=cutoff,
             is_active=True,
+        ).update(
+            is_active=False,
+            logout_time=now,
+            last_activity=now,
         )
 
-        for session in sessions:
 
-            session.end_session()
-
-        return sessions.count()
+# ==========================================================
+# System Setting Service
+# ==========================================================
 
 class SystemSettingService:
 
@@ -830,7 +854,6 @@ class SystemSettingService:
         return SystemSetting.objects.filter(
             is_active=True,
         ).first()
-
 
     @staticmethod
     @transaction.atomic
@@ -847,7 +870,6 @@ class SystemSettingService:
         for field, value in kwargs.items():
 
             if hasattr(setting, field):
-
                 setattr(setting, field, value)
 
         setting.save()
@@ -916,9 +938,7 @@ class APIKeyService:
         api_key.is_active = False
 
         api_key.save(
-            update_fields=[
-                "is_active",
-            ]
+            update_fields=["is_active"]
         )
 
         return api_key
@@ -929,9 +949,7 @@ class APIKeyService:
         api_key.is_active = True
 
         api_key.save(
-            update_fields=[
-                "is_active",
-            ]
+            update_fields=["is_active"]
         )
 
         return api_key
@@ -974,18 +992,14 @@ class BackupService:
 
         return BackupHistory.objects.filter(
             status="SUCCESS",
-        ).order_by(
-            "-created_at"
-        )
+        ).order_by("-created_at")
 
     @staticmethod
     def failed_backups():
 
         return BackupHistory.objects.filter(
             status="FAILED",
-        ).order_by(
-            "-created_at"
-        )
+        ).order_by("-created_at")
 
 
 # ==========================================================
@@ -1004,6 +1018,9 @@ class FileAttachmentService:
         return FileAttachment.objects.create(
             uploaded_by=uploaded_by,
             file=file,
+            file_name=os.path.basename(file.name),
+            file_type=getattr(file, "content_type", ""),
+            file_size=file.size,
             description=description,
         )
 
@@ -1012,9 +1029,7 @@ class FileAttachmentService:
 
         return FileAttachment.objects.filter(
             uploaded_by=user,
-        ).order_by(
-            "-uploaded_at"
-        )
+        ).order_by("-uploaded_at")
 
     @staticmethod
     def delete(file_attachment):
@@ -1057,9 +1072,7 @@ class AnnouncementService:
             is_active=True,
             start_date__lte=now,
             end_date__gte=now,
-        ).order_by(
-            "-start_date"
-        )
+        ).order_by("-start_date")
 
     @staticmethod
     def deactivate(announcement):
@@ -1067,9 +1080,7 @@ class AnnouncementService:
         announcement.is_active = False
 
         announcement.save(
-            update_fields=[
-                "is_active",
-            ]
+            update_fields=["is_active"]
         )
 
         return announcement
@@ -1080,9 +1091,7 @@ class AnnouncementService:
         announcement.is_active = True
 
         announcement.save(
-            update_fields=[
-                "is_active",
-            ]
+            update_fields=["is_active"]
         )
 
         return announcement
@@ -1099,22 +1108,31 @@ class DashboardService:
 
         return {
             "total_users": User.objects.count(),
+
             "active_users": User.objects.filter(
                 is_active=True
             ).count(),
+
             "locked_users": User.objects.filter(
                 is_locked=True
             ).count(),
+
             "roles": Role.objects.count(),
+
             "permissions": Permission.objects.count(),
+
             "notifications": Notification.objects.count(),
+
             "unread_notifications": Notification.objects.filter(
                 is_read=False
             ).count(),
+
             "active_sessions": UserSession.objects.filter(
                 is_active=True
             ).count(),
+
             "login_attempts": LoginAttempt.objects.count(),
+
             "audit_logs": AuditLog.objects.count(),
         }
 
@@ -1123,14 +1141,20 @@ class DashboardService:
 
         return {
             "roles": RoleService.get_user_roles(user).count(),
-            "permissions": PermissionService.get_user_permissions(user).count(),
+
+            "permissions": PermissionService.get_user_permissions(
+                user
+            ).count(),
+
             "active_sessions": UserSession.objects.filter(
                 user=user,
                 is_active=True,
             ).count(),
+
             "notifications": Notification.objects.filter(
                 recipient=user,
             ).count(),
+
             "unread_notifications": Notification.objects.filter(
                 recipient=user,
                 is_read=False,
@@ -1149,23 +1173,32 @@ class PasswordPolicyService:
     @staticmethod
     def validate(password):
 
+        if not isinstance(password, str):
+            raise ValidationError(
+                "A valid password is required."
+            )
+
         if len(password) < PasswordPolicyService.MINIMUM_LENGTH:
+
             raise ValidationError(
                 f"Password must contain at least "
                 f"{PasswordPolicyService.MINIMUM_LENGTH} characters."
             )
 
         if not any(c.isupper() for c in password):
+
             raise ValidationError(
                 "Password must contain at least one uppercase letter."
             )
 
         if not any(c.islower() for c in password):
+
             raise ValidationError(
                 "Password must contain at least one lowercase letter."
             )
 
         if not any(c.isdigit() for c in password):
+
             raise ValidationError(
                 "Password must contain at least one digit."
             )
@@ -1173,6 +1206,7 @@ class PasswordPolicyService:
         special_characters = "!@#$%^&*()-_=+[]{}|;:,.<>?/"
 
         if not any(c in special_characters for c in password):
+
             raise ValidationError(
                 "Password must contain at least one special character."
             )
@@ -1195,14 +1229,19 @@ class SystemHealthService:
 
         return {
             "database": "OK",
+
             "system_setting": active_setting,
+
             "active_users": User.objects.filter(
                 is_active=True
             ).count(),
+
             "active_sessions": UserSession.objects.filter(
                 is_active=True
             ).count(),
+
             "backup_available": BackupHistory.objects.exists(),
+
             "announcement_count": SystemAnnouncement.objects.filter(
                 is_active=True
             ).count(),
@@ -1218,7 +1257,7 @@ class MaintenanceService:
     @staticmethod
     def remove_old_login_attempts(days=90):
 
-        cutoff = timezone.now() - timezone.timedelta(days=days)
+        cutoff = timezone.now() - timedelta(days=days)
 
         deleted, _ = LoginAttempt.objects.filter(
             attempt_time__lt=cutoff
@@ -1229,7 +1268,7 @@ class MaintenanceService:
     @staticmethod
     def remove_old_audit_logs(days=365):
 
-        cutoff = timezone.now() - timezone.timedelta(days=days)
+        cutoff = timezone.now() - timedelta(days=days)
 
         deleted, _ = AuditLog.objects.filter(
             timestamp__lt=cutoff
@@ -1240,7 +1279,7 @@ class MaintenanceService:
     @staticmethod
     def remove_read_notifications(days=180):
 
-        cutoff = timezone.now() - timezone.timedelta(days=days)
+        cutoff = timezone.now() - timedelta(days=days)
 
         deleted, _ = Notification.objects.filter(
             is_read=True,
@@ -1254,16 +1293,12 @@ class MaintenanceService:
 
         now = timezone.now()
 
-        announcements = SystemAnnouncement.objects.filter(
+        return SystemAnnouncement.objects.filter(
             is_active=True,
             end_date__lt=now,
-        )
-
-        updated = announcements.update(
+        ).update(
             is_active=False
         )
-
-        return updated
 
 
 # ==========================================================
@@ -1285,7 +1320,7 @@ class UtilityService:
         setting = UtilityService.current_system_setting()
 
         if setting:
-            return getattr(setting, "academic_year", None)
+            return setting.academic_year
 
         return None
 
@@ -1321,18 +1356,23 @@ class ReportService:
 
         return {
             "total": User.objects.count(),
+
             "active": User.objects.filter(
                 is_active=True
             ).count(),
+
             "inactive": User.objects.filter(
                 is_active=False
             ).count(),
+
             "locked": User.objects.filter(
                 is_locked=True
             ).count(),
+
             "staff": User.objects.filter(
                 is_staff=True
             ).count(),
+
             "superusers": User.objects.filter(
                 is_superuser=True
             ).count(),
@@ -1343,15 +1383,19 @@ class ReportService:
 
         return {
             "total_logs": AuditLog.objects.count(),
+
             "today": AuditLog.objects.filter(
                 timestamp__date=timezone.now().date()
             ).count(),
+
             "logins": AuditLog.objects.filter(
                 action="LOGIN"
             ).count(),
+
             "updates": AuditLog.objects.filter(
                 action="UPDATE"
             ).count(),
+
             "deletes": AuditLog.objects.filter(
                 action="DELETE"
             ).count(),
@@ -1362,9 +1406,11 @@ class ReportService:
 
         return {
             "total": Notification.objects.count(),
+
             "read": Notification.objects.filter(
                 is_read=True
             ).count(),
+
             "unread": Notification.objects.filter(
                 is_read=False
             ).count(),
@@ -1380,14 +1426,12 @@ class SecurityService:
     @staticmethod
     def unlock_all_users():
 
-        updated = User.objects.filter(
+        return User.objects.filter(
             is_locked=True
         ).update(
             is_locked=False,
             failed_login_attempts=0,
         )
-
-        return updated
 
     @staticmethod
     def lock_user(user):
@@ -1395,9 +1439,7 @@ class SecurityService:
         user.is_locked = True
 
         user.save(
-            update_fields=[
-                "is_locked",
-            ]
+            update_fields=["is_locked"]
         )
 
         return user
@@ -1408,9 +1450,7 @@ class SecurityService:
         user.failed_login_attempts = 0
 
         user.save(
-            update_fields=[
-                "failed_login_attempts",
-            ]
+            update_fields=["failed_login_attempts"]
         )
 
         return user
@@ -1420,9 +1460,7 @@ class SecurityService:
 
         return LoginAttempt.objects.filter(
             success=False
-        ).order_by(
-            "-attempt_time"
-        )
+        ).order_by("-attempt_time")
 
 
 # ==========================================================
@@ -1435,28 +1473,24 @@ class PermissionCacheService:
     def permissions(user):
 
         return list(
-
             PermissionService.get_user_permissions(
                 user
             ).values_list(
                 "code",
                 flat=True,
             )
-
         )
 
     @staticmethod
     def roles(user):
 
         return list(
-
             RoleService.get_user_roles(
                 user
             ).values_list(
                 "code",
                 flat=True,
             )
-
         )
 
 
@@ -1465,9 +1499,8 @@ class PermissionCacheService:
 # ==========================================================
 
 class CoreService:
-
     """
-    Central access point for all services.
+    Central access point for all core services.
     """
 
     authentication = AuthenticationService
@@ -1491,6 +1524,7 @@ class CoreService:
     reports = ReportService
     password = PasswordPolicyService
     utilities = UtilityService
+    system_health = SystemHealthService
 
 
 # ==========================================================
@@ -1498,51 +1532,28 @@ class CoreService:
 # ==========================================================
 
 __all__ = [
-
     "AuthenticationService",
-
     "UserService",
-
     "RoleService",
-
     "PermissionService",
-
     "AuditService",
-
     "ActivityService",
-
     "NotificationService",
-
     "EmailService",
-
     "SMSService",
-
     "SessionService",
-
     "SystemSettingService",
-
     "APIKeyService",
-
     "BackupService",
-
     "FileAttachmentService",
-
     "AnnouncementService",
-
     "DashboardService",
-
     "MaintenanceService",
-
     "PasswordPolicyService",
-
     "SecurityService",
-
     "ReportService",
-
     "PermissionCacheService",
-
     "UtilityService",
-
+    "SystemHealthService",
     "CoreService",
-
 ]
